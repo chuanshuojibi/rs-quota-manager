@@ -9,9 +9,9 @@
   "engines": { "codex-proxy-rs": ">=3.26.2, <3.28.0" },
   "main": "bin/quota-manager",
   "runtime": "trustedProcess",
-  "contributes": { "management": {}, "maintenance": {} },
+  "contributes": { "management": { "version": 2 }, "maintenance": { "version": 1 } },
   "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-  "resources": { "web/index.html": "text/html", "web/app.js": "text/javascript", "web/app.css": "text/css", "legal/NOTICE.md": "text/plain", "legal/Apache-2.0.txt": "text/plain" },
+  "resources": { "web/index.html": "text/html", "web/app.js": "text/javascript", "web/app.css": "text/css", "LICENSES/NOTICE.md": "text/plain", "LICENSES/Apache-2.0.txt": "text/plain" },
   "state": [{
     "namespace": "quota-manager", "schemaVersion": 1,
     "schema": { "type": "object" },
