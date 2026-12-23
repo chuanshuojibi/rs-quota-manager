@@ -17,7 +17,7 @@
 ## 安装与兼容
 
 - 下载：[安装包与校验文件](https://github.com/chuanshuojibi/rs-quota-manager/releases)
-- 宿主兼容范围为 `>=3.68.0-rc.0, <3.69.0`，安装前核对对应版本的 plugin.json。
+- 宿主兼容范围为 `>=3.69.0-rc.0, <3.70.0`，CPR 3.68.x 请使用 v0.1.20。
 - 当前制品：Linux x86_64，glibc 2.28 及以上。尚未发布 ARM64、Windows 或 macOS 安装包。
 - 插件 ID：`personal.quota-manager`。为保留既有安装配置和私有状态，继续沿用该身份。
 - 许可证：Apache-2.0，第三方来源见 [LICENSES/NOTICE.md](LICENSES/NOTICE.md)。
