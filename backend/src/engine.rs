@@ -71,6 +71,10 @@ pub async fn refresh_cards(
         Ok(value) => {
             let cards = serde_json::from_value(value).map_err(|_| fault("重置卡响应无效"))?;
             state.cards = Some(cards);
+            if let Ok((mut v, version)) = load::<Value>(host, "ops/ops/inventory").await {
+                v[id] = json!(state.cards.as_ref().map(|c| c.available_count));
+                let _ = save(host, "ops/ops/inventory", &v, version).await;
+            }
             state.cards_observed_at_ms = Some(now());
             state.error = None;
             Ok(())

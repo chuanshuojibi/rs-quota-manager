@@ -1,0 +1,170 @@
+//! 汇总、预测和监控协议回归测试
+use super::*;
+fn row(n: usize) -> Row {
+    Row {
+        id: format!("account-{n:06}"),
+        status: "normal".into(),
+        raw: [Some(0.8), Some(0.5)],
+        ..Row::default()
+    }
+}
+#[test]
+fn balances_and_unknowns() {
+    let mut a = row(1);
+    let mut b = row(2);
+    b.quality = json!({"verdict":"degraded"});
+    let c = alerts::summary(&[a.clone(), b.clone()], [true, true], 1);
+    assert_eq!(c.balance, [Some(1.6), Some(1.)]);
+    assert_eq!(c.adjusted, a.raw);
+    assert_eq!(c.ready, Some(1));
+    a.raw[1] = Some(0.);
+    assert_eq!(a.effective(), [Some(0.), Some(0.)]);
+    assert!(!a.ready());
+    a.raw[1] = None;
+    assert_eq!(a.effective(), [None, None]);
+    let c = alerts::summary(&[a, b], [true, false], 1);
+    assert_eq!(c.adjusted, [None, None]);
+    assert_eq!(c.ready, None);
+    assert_eq!(c.coverage, 0.5);
+}
+#[test]
+fn no_fake_demand() {
+    let a = row(1);
+    let mut b = a.clone();
+    b.raw = [Some(0.1), Some(1.)];
+    b.reset = [Some(900), None];
+    b.diff(&a, STEP);
+    assert_eq!(b.usage, [0.; 2]);
+    b.reset = a.reset;
+    b.diff(&a, STEP * 4);
+    assert_eq!(b.usage, [0.; 2]);
+    b.diff(&a, STEP);
+    assert!((b.usage[0] - 0.7).abs() < 1e-7);
+}
+fn points() -> Vec<Point> {
+    (1..=12)
+        .map(|i| Point {
+            at: i * STEP,
+            coverage: 1.,
+            elapsed: STEP,
+            ..Default::default()
+        })
+        .collect()
+}
+#[test]
+fn recovery_requires_week() {
+    let mut r = row(1);
+    r.raw = [Some(0.), Some(0.)];
+    r.reset = [Some(H + 1), Some(2 * H)];
+    let mut samples = points();
+    let cfg = Settings::default();
+    let f = predict(&[r.clone()], &samples, &cfg);
+    assert_eq!(f.points.len(), 97);
+    assert_eq!(f.points[1].balance, [0., 0.]);
+    assert_eq!(f.points[4].balance, [1., 1.]);
+    assert_eq!(f.threshold, Some(cfg.forecast));
+    assert_eq!(f.points[1].recovered, [0., 0.]);
+    assert_eq!(f.points[4].recovered, [1., 1.]);
+    assert_eq!(f.points[5].recovered, [0., 0.]);
+    samples[11].coverage = 0.89;
+    assert!(predict(&[r], &samples, &cfg).points.is_empty());
+}
+#[test]
+fn threshold_and_recovery() {
+    let mut s = State::default();
+    let cfg = Settings::default();
+    s.snap.at = STEP;
+    s.snap.summary = alerts::summary(&[row(1)], [true, true], STEP);
+    alerts::transition(&mut s, &cfg, 0);
+    assert_eq!(s.snap.changes.len(), 1);
+    s.snap.at += STEP;
+    alerts::transition(&mut s, &cfg, 0);
+    assert_eq!(s.snap.changes.len(), 1);
+    s.snap.summary = alerts::summary(&vec![row(1); 10], [true, true], STEP);
+    s.snap.at += STEP;
+    alerts::transition(&mut s, &cfg, 0);
+    assert_eq!(s.snap.alerts.len(), 1);
+    s.snap.at += STEP;
+    alerts::transition(&mut s, &cfg, 0);
+    assert_eq!(s.snap.changes.last().unwrap().level, 0);
+}
+#[test]
+fn sampling_sizes() {
+    for n in [47, 100, 500, 1000] {
+        let start = std::time::Instant::now();
+        let rows: Vec<_> = (0..n).map(row).collect();
+        let sum = alerts::summary(&rows, [true, true], STEP);
+        let mut history = points();
+        for p in &mut history {
+            p.used = [1., 0.5];
+        }
+        let f = predict(&rows, &history, &Settings::default());
+        assert_eq!(sum.ready, Some(n));
+        assert_eq!(f.rate, [12., 6.]);
+        assert_eq!(f.points.len(), 97);
+        let z = store::pack(&rows).unwrap();
+        assert!(z.len() < 230000);
+        println!("{n} accounts {:?}, {} bytes", start.elapsed(), z.len());
+    }
+}
+#[test]
+fn monitor_contract_is_closed() {
+    let mut v = json!(Snapshot::default());
+    v["summary"]["email"] = json!("demo@example.invalid");
+    assert!(serde_json::from_value::<Snapshot>(v).is_err());
+    let bad = json!([{"pages":[{"id":"modeltrace-health"}],"routes":[]}]);
+    assert!(source::endpoint(&bad, "modeltrace-health").is_err());
+}
+
+#[test]
+fn empty_and_missing_are_distinct() {
+    let empty = alerts::summary(&[], [true, true], 1);
+    assert_eq!(empty.balance, [Some(0.); 2]);
+    let mut a = row(1);
+    a.raw = [None, None];
+    let missing = alerts::summary(&[a], [true, true], 1);
+    assert_eq!(missing.balance, [None, None]);
+    assert_eq!(missing.coverage, 0.);
+}
+#[test]
+fn deadline_uses_beijing_midnight() {
+    assert_eq!(day(16 * H - 1), 0);
+    assert_eq!(day(16 * H), 1);
+}
+
+#[test]
+fn recovery_needs_consecutive_valid_samples() {
+    let mut s = State::default();
+    let cfg = Settings::default();
+    for (i, n) in [1, 10, 10, 10, 10].into_iter().enumerate() {
+        s.snap.at += STEP;
+        s.snap.summary = alerts::summary(&vec![row(1); n], [true, true], s.snap.at);
+        if i == 2 {
+            s.snap.summary.coverage = 0.95;
+        }
+        alerts::transition(&mut s, &cfg, 0);
+        assert_eq!(
+            s.snap.alerts.iter().any(|a| a.kind == Kind::Capacity),
+            i < 4,
+            "step {i}"
+        );
+    }
+}
+
+#[test]
+fn intermittent_failure_does_not_clear_source_alert() {
+    let mut s = State::default();
+    for (i, ok) in [false, false, true, false, true, true]
+        .into_iter()
+        .enumerate()
+    {
+        s.snap.at += STEP;
+        s.snap.summary = alerts::summary(&vec![row(1); 10], [true, ok], s.snap.at);
+        alerts::transition(&mut s, &Settings::default(), 0);
+        assert_eq!(
+            s.snap.alerts.iter().any(|a| a.kind == Kind::Source),
+            (1..5).contains(&i),
+            "step {i}"
+        );
+    }
+}

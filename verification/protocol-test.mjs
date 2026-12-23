@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const binary = process.argv[2] || fileURLToPath(new URL(`../backend/target/debug/quota-manager${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url))
+const peer=process.env.OPS_PEER
+const pluginId='personal.'+(peer||'quota-manager')
+const linked=new Map()
+let unavailable=false,duplicatePage=false, opsActions=0,large=0, sendCount=0, monitorPayload
 const stamp = Date.now()
 const account = (id, enabled = true, plan = 'team') => ({ account_id: id, provider_id: 'openai', name: `team+${id}+2026/10/28+workspace3`, email: `${id}@example.com`, group_ids: [], enabled, updated_at_ms: stamp, plan })
 const accounts = [account('acct_001'), account('acct_002', false), account('acct_003'), account('acct_004'), account('acct_005'), account('acct_006', true, 'free'), account('acct_007', true, ' Free '), account('acct_008', true, 'plus')]
@@ -61,8 +65,29 @@ async function callback(meta, payload) {
     records.set(data.key, { value: structuredClone(data.value), version, schema_version: 1 })
     return result(meta.id, { version })
   }
+  if(meta.method==='host.http.do_stream'){
+    assert.equal(meta.params.url,'https://monitor.invalid/api/v1/snapshots')
+    assert.doesNotMatch(JSON.stringify(data),/acct_|email|example.com|password|private|monitorToken|accountId/)
+    monitorPayload=data
+    return result(meta.id,{status:++sendCount===1?503:204,http_version:'HTTP/1.1',headers:[],trailers:[],stream:'stub'})
+  }
+  if(meta.method==='host.http.stream_close')return result(meta.id,{})
   if (meta.method === 'host.http.dispatch') {
     const url = new URL(meta.params.uri, 'http://mock.invalid'), id = url.searchParams.get('accountId') || data.accountId
+    if (url.pathname.startsWith('/api/admin/plugins/extensions')) {
+      const plugins=['reauth-manager','modeltrace-health']
+      const handle='body_'+ ++handleSequence
+      const listing=large&&linked.size?Array.from(linked.values(),x=>x.view):plugins.map(id=>({pages:[{id}],target:{instanceId:id,artifactSha256:'abcdef',revision:1},routes:[{method:'GET',path:'api/ops-summary'}]}))
+      if (meta.params.method==='POST') {
+        assert.ok(url.pathname.endsWith('/ops-focus')||url.pathname.endsWith('/submit'))
+        assert.equal(data.accountIds?.length??1,1)
+        opsActions++
+      }
+      const info=meta.params.method==='POST'?{ok:true,submitted:['mock']}:
+        url.pathname.endsWith('extensions')?{code:200,data:unavailable?[]:listing}:large&&linked.size?linked.get(url.pathname.split('/')[5]).summary:{version:1,total:1,items:[{id:'test',verdict:url.pathname.includes('modeltrace')?'degraded':undefined}]}
+      handles.set(handle, Buffer.from(JSON.stringify(info)))
+      return result(meta.id,{status:200,version:'HTTP/1.1',headers:[],body:{kind:'handle',handle},response:null,session:false})
+    }
     if (url.pathname === '/api/admin/accounts') {
       assert.equal(meta.params.method, 'GET')
       assert.equal(url.searchParams.has('provider'), false)
@@ -71,7 +96,8 @@ async function callback(meta, payload) {
       const window = (windowSeconds, usedPercent) => ({ key: 'codex:' + windowSeconds + 's', accountWide: true, windowSeconds, usedPercent })
       const base = { id: 'test', provider: 'openai', enabled: true, authenticationKind: 'oauth', status: 'normal', planType: 'Team',
         notes: 'private', quota: { windows: [window(18000, 25), window(604800, 60)] } }
-      const items = [base, { ...base, id: 'missing', quota: { windows: [window(18000, 50)] } },
+      const pn=Number(url.searchParams.get('page'))
+      const items = large?Array.from({length:Math.min(50,large-(pn-1)*50)},(_,i)=>({...base,id:duplicatePage?'repeat':'acct_'+String(i+(pn-1)*50).padStart(3,'0'),email:'private@example.com'})):[base, { ...base, id: 'missing', quota: { windows: [window(18000, 50)] } },
         { ...base, id: 'disabled', enabled: false }, { ...base, id: 'free', planType: 'Free' },
         { ...base, id: 'unknown', planType: null }, { ...base, id: 'error', status: 'error' },
         { ...base, id: 'external', provider: 'xai' }, { ...base, id: 'key', authenticationKind: 'api_key' },
@@ -80,7 +106,7 @@ async function callback(meta, payload) {
         { ...base, id: 'exhausted', status: 'quota_exhausted', quota: { windows: [window(18000, 10), window(604800, 100)] } },
         { ...base, id: 'paused', status: 'quota_paused' }]
       const handle = 'body_' + ++handleSequence
-      handles.set(handle, Buffer.from(JSON.stringify({ code: 200, data: { items, page: { page: 1, total: items.length } } })))
+      handles.set(handle, Buffer.from(JSON.stringify({ code: 200, data: { items, page: { page: pn, total: large||items.length } } })))
       return result(meta.id, { status: 200, version: 'HTTP/1.1', headers: [], body: { kind: 'handle', handle }, response: null, session: false })
     }
     assert.equal(url.pathname, '/api/admin/accounts/reset-credits')
@@ -156,8 +182,8 @@ async function start() {
   child.stdout.on('data', data => { buffered = Buffer.concat([buffered, data]); parse() })
   child.stderr.on('data', data => { errors += data }); child.on('error', e => ready.reject(e))
   child.on('exit', code => { if (code) { const e = new Error(`Plugin exited ${code}: ${errors}`); ready.reject(e); for (const w of pending.values()) w.reject(e) } })
-  send({ type: 'hello', handshake: { protocol_version: 7, artifact_sha256: 'a'.repeat(64), plugin_id: 'personal.quota-manager', instance_id: 'test_instance', generation: 1, incarnation, configuration: {}, contributes: {
-    management: { id: 'personal.quota-manager.management', version: 2, stages: ['management'] }, maintenance: { id: 'personal.quota-manager.maintenance', version: 1, stages: ['maintenance'] },
+  send({ type: 'hello', handshake: { protocol_version: 7, artifact_sha256: 'a'.repeat(64), plugin_id: pluginId, instance_id: 'test_instance', generation: 1, incarnation, configuration: peer?{}:{monitorUrl:'https://monitor.invalid',monitorToken:'M'.repeat(32)}, contributes: {
+    management: { id: pluginId+'.management', version: 2, stages: ['management'] }, maintenance: { id: pluginId+'.maintenance', version: 1, stages: ['maintenance'] },
   } } })
   await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`Handshake timeout: ${errors}`)), 10000).unref())])
 }
@@ -176,7 +202,21 @@ const passed = [], check = label => { passed.push(label); console.log(`PASS ${la
 try {
   await start()
   const registrationReply = await call('management.register', {}, Buffer.alloc(0), 'registration')
-  const registration = JSON.parse(registrationReply.payload.toString()); assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 9)
+  const registration = JSON.parse(registrationReply.payload.toString())
+  if(peer){
+    const summary=await request('api/ops-summary',undefined,'offset=0')
+    assert.equal(summary.status,200)
+    await stop()
+    console.log(JSON.stringify({summary:summary.value,view:{pages:registration.pages,routes:registration.routes,target:{instanceId:peer,revision:1,artifactSha256:'d'.repeat(64)}}}))
+    process.exit(0)
+  }
+  if(process.env.OPS_LINK){
+    for(const [repo,name] of [['rs-reauth-manager','reauth-manager'],['cpr-jzjc','modeltrace-health']]){
+      const path=fileURLToPath(new URL('../../'+repo+'/backend/target/debug/'+name,import.meta.url))
+      linked.set(name,JSON.parse(execFileSync(process.execPath,[process.argv[1],path],{encoding:'utf8',env:{...process.env,OPS_PEER:name}})))
+    }
+  }
+  assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 18)
   check('RPC v7 handshake and management registration')
   assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
   const summary = await request('api/capacity', undefined, 'page=1')
@@ -202,7 +242,21 @@ try {
   assert.equal(posts.length,beforeFreePosts); assert.equal(cardQueries,beforeFreeQueries)
   check('Free cannot refresh cards, change automation policy or start redemption')
   await scan(); assert.equal(posts.length, 0); check('Automatic consumption is off by default')
-  const saved = await request('api/settings', { value: { automatic: true, checkIntervalSeconds: 30, cardsRefreshSeconds: 3600, batchSize: 20 }, expectedVersion: null }); assert.equal(saved.status, 200)
+  const op=await request('api/ops/overview')
+  assert.ok(op.value.at, JSON.stringify(op.value))
+  assert.equal(op.value.summary.degraded,1)
+  assert.equal(op.value.summary.eligible,5)
+  assert.deepEqual(op.value.summary.balance,[1.5,1.6])
+  assert.ok(Math.abs(op.value.summary.adjusted[0]-0.75)<1e-8)
+  assert.equal(JSON.stringify(op.value).includes('private'),false)
+  const detail=await request('api/ops/account',undefined,'id=test')
+  assert.equal(detail.value.row.quality.verdict,'degraded')
+  assert.equal((await request('api/ops/accounts')).value.total,11)
+  assert.equal((await request('api/ops/calendar')).value.items.length,11)
+  assert.equal((await request('api/ops/forecast')).value.forecast.points.length,0)
+  assert.equal((await request('api/ops/action',{kind:'quality',accountId:'test',requestId:'invalid',confirmed:false})).status,400)
+  check('Operations snapshot combines real routes and rejects unconfirmed actions')
+  const saved = await request('api/settings' , { value: { automatic: true, checkIntervalSeconds: 30, cardsRefreshSeconds: 3600, batchSize: 20 }, expectedVersion: null }); assert.equal(saved.status, 200)
   const conflict = await request('api/settings', { value: saved.value.value, expectedVersion: null }); assert.equal(conflict.status, 409); check('Settings reject stale writers')
   const automatic = enabled => request('api/automatic',{enabled,expectedVersion:records.get('settings')?.version??null})
   let policyResult=await request('api/policy',{accountId:'acct_003',automatic:false,expectedVersion:records.get('settings').version});assert.equal(policyResult.status,200);assert.equal(policyResult.value.state.automatic,false)
@@ -257,5 +311,56 @@ try {
   consumeMode='reset';on=await automatic(true);assert.equal(on.status,200);records.get('account/acct_001').value.awaitingRecovery=false;records.get('account/acct_001').value.lastAttemptAtMs=Date.now()-120000;quotas.set('acct_001',quota('acct_001',100));records.get('scan').value.cursor=null;activeMode='automation_off';const beforeOffDuringRefresh=posts.length;await scan();assert.equal(posts.length,beforeOffDuringRefresh);assert.equal(records.get('settings').value.automatic,false);activeMode='normal'
   check('Master off observed during upstream refresh prevents a pending automatic redemption')
   assert.ok(!reads.includes('host.auth.get')); assert.ok(!reads.includes('host.auth.save')); check('No credentials are read or account settings modified')
+  const cfg=(await request('api/ops/settings')).value
+  assert.equal(cfg.value.enabled,false)
+  const settingsBody={value:{...cfg.value,enabled:true},version:cfg.version}
+  assert.equal((await request('api/ops/settings',settingsBody)).status,200)
+  assert.equal((await request('api/ops/settings',settingsBody)).status,400)
+  const tick=()=>call('plugin.reconcile',{},Buffer.alloc(0),'maintenance')
+  records.get('scan').value.nextAtMs=Date.now()+86400000
+  await tick()
+  const state=()=>records.get('ops/ops/status').value
+  assert.equal(state().attempt,1)
+  state().retry=0
+  await tick()
+  assert.equal(state().synced,op.value.at)
+  assert.equal(sendCount,2)
+  if(process.env.OPS_FIXTURE)console.log('SNAPSHOT '+JSON.stringify(monitorPayload))
+  check('Monitor receives only aggregates, failed delivery retries, stale settings rejected')
+  for(large of [47,100,500,1000]){
+    state().snap.at-=310000
+    const start=performance.now()
+    await tick()
+    const collected=performance.now()
+    const v=(await request('api/ops/overview')).value
+    assert.deepEqual(v.summary.sources,[true,true]);assert.equal(v.summary.total,large)
+    assert.equal(v.summary.balance[0],large*0.75)
+    const seen=new Set()
+    for(let offset=0;offset<large;offset+=100){
+      const rows=(await request('api/ops/accounts',undefined,'offset='+offset+'&at='+v.at)).value.items
+      for(const r of rows)seen.add(r.id)
+    }
+    assert.equal(seen.size,large)
+    console.log('BENCH',large,'sample_ms',Math.round(collected-start),'read_ms',Math.round(performance.now()-collected))
+  }
+  check('47/100/500/1000 accounts with all pages joined')
+  const action=(kind,accountId,requestId=crypto.randomUUID())=>request('api/ops/action',{kind,accountId,requestId,confirmed:true})
+  const ref=crypto.randomUUID()
+  assert.equal((await action('auth','acct_003',ref)).status,200)
+  assert.equal((await action('auth','acct_003',ref)).status,400)
+  assert.equal((await action('quality','acct_008')).status,200)
+  assert.equal(opsActions,2)
+  assert.equal((await action('refresh','acct_005')).status,200)
+  check('Single-account action guard, confirmation handoff, mock quality queue and read refresh')
+  unavailable=true
+  for(let i=0;i<2;i++){state().snap.at-=310000;await tick()}
+  const offline=(await request('api/ops/overview')).value
+  assert.deepEqual(offline.summary.adjusted,[null,null])
+  assert.ok(offline.alerts.some(a=>a.kind==='source'))
+  assert.equal(offline.summary.balance[0],750)
+  duplicatePage=true;state().snap.at-=310000;await tick()
+  const failed=(await request('api/ops/overview')).value
+  assert.ok(failed.failedAt>0);assert.equal(failed.summary.total,1000)
+  check('Unavailable peers and repeated account page retain last known snapshot without inventing quality totals')
   await stop(); console.log(JSON.stringify({ passed: passed.length, tests: passed, mockRedemptions: posts.length, productionRequests: 0 }, null, 2))
 } catch (e) { child?.kill(); console.error(e); process.exitCode = 1 }

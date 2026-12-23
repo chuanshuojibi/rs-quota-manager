@@ -3,7 +3,7 @@ import { isRecord } from './validation'
 
 // Follow the official workbench bridge boundary; business decoders own response types.
 export async function request(method: 'GET' | 'POST', path: string, data?: unknown, query?: string): Promise<unknown> {
-  if (!/^api\/[a-z-]+$/.test(path)) throw new Error('插件管理路径必须是已注册的相对路径')
+  if (!/^api\/(?:ops\/)?[a-z-]+$/.test(path)) throw new Error('插件管理路径必须是已注册的相对路径')
   const reply = await getHost().request({
     method, path,
     ...(query ? { query } : {}),

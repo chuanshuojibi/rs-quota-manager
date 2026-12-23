@@ -1,0 +1,10 @@
+**
+!backend/
+!backend/src/
+!backend/src/ops/
+!backend/src/ops/wire.rs
+!muse-monitor/
+!muse-monitor/Cargo.toml
+!muse-monitor/Cargo.lock
+!muse-monitor/src/
+!muse-monitor/src/**

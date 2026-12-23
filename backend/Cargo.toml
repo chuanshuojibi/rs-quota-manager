@@ -23,3 +23,8 @@ strip = true
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+[dependencies.flate2]
+version = "1"
+[dependencies.base64]
+version = "0.22"

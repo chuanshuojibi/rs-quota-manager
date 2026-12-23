@@ -11,6 +11,25 @@ try {
   const { parsePage, parseSettings, parseUpdate } = await server.ssrLoadModule('/src/api/schemas/quota.ts')
   const { csv, isFree, firstExpiry } = await server.ssrLoadModule('/src/format.ts')
   const now = Date.parse('2026-01-01T00:00:00Z')
+  const { describe, smooth } = await server.ssrLoadModule('/src/forecast.ts')
+  const samples = [4, 0, 0, 3, 0].map((v, i) => ({
+    at: now + i * 900000, balance: [v, 3], unmet: [[0, 1, 2, 2, 2.5][i], 0],
+  }))
+  const forecast = describe(samples, 2)
+  assert.equal(forecast.minima[0].i, 1)
+  assert.deepEqual(forecast.spans, [{from: 0, to: 2}, {from: 3, to: 4}])
+  assert.deepEqual(forecast.totals, [2.5, 0])
+  assert.equal(forecast.duration, 45)
+  check('Separate shortfalls exclude the recovery interval and retain the earliest minimum')
+  const segments = smooth(samples.map((p, i) => [i, p.balance[0]])).split('C').slice(1)
+  assert.equal(segments.length, 4)
+  segments.forEach((s, i) => {
+    const [, a, , b, x, y] = s.split(' ').map(Number)
+    const start = samples[i].balance[0]
+    assert.deepEqual([x, y], [i + 1, samples[i + 1].balance[0]])
+    assert.ok([a, b].every(v => v >= Math.min(start, y) && v <= Math.max(start, y)))
+  })
+  check('Smoothed curves pass through every sample without overshooting a trough or recovery')
   const expiry = credits => firstExpiry({ state: { cards: { credits } } }, now)
   const card = (day, status = 'available') => ({ status, expiresAt: day && new Date(now + day * 86400000).toISOString() })
   assert.equal(expiry([card(-1), card(null), card(5), card(1, 'used'), card(2)]), now + 172800000)

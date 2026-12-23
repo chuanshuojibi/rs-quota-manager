@@ -16,25 +16,36 @@ import { ZTable, type TableColumn } from '@codex-proxy/ui/table'
 import CapacitySummary from './CapacitySummary.vue'
 import PlanBadge from './PlanBadge.vue'
 import ExportDialog from './ExportDialog.vue'
-import { ref } from 'vue'
+import { ref,computed } from 'vue'
+import OpsCenter from './OpsCenter.vue'
+import { useOps,percent,five,auth,quality,health,countdown } from './ops'
 import { avatarTone, canReset, csv, isAutomaticEligible, isLimited, selectable, status, time, week, weeks } from './format'
 import { useQuotaManager } from './useQuotaManager'
 import type { Row } from './types'
 
+const ops=useOps()
+const {tab,byId,selectedOps,filterOps,report}=ops
+const view=(row:Row)=>byId.value.get(row.account.account_id)
+const showOps=ref(true)
+const opsOptions=Object.entries({all:'运维筛选',eligible:'有效订阅',ready:'当前可用',issues:'异常待查',five:'5h 已耗尽',week:'周限已耗尽',authorization:'授权异常',quality:'确认降智',busy:'冷却或恢复中',coverage:'额度数据缺失',today:'今日有恢复'}).map(([value,label])=>({value,label}))
+function applyOps(key:string){clearFilters();filterOps.value=key;tab.value='账号管理'}
 const {
   capacity, capacityFailed, rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
   showCards, selectedCard, confirmed, consuming, bulk, stopBulk, bulkDone, bulkTotal, failures, selected, blocked, known, totalCards, limited, pending, automaticCount,
   planOptions, filtered, visible, cardOptions, countOnly, filteredActive, resetDraft, clearFilters, load, refresh, refreshAll, toggleAutomatic, policy, saveSettings, openCards, consume,
-} = useQuotaManager()
+} = useQuotaManager(ops)
 const preview = import.meta.env.DEV
 const showExport = ref(false), exportText = ref('')
 function exportAccounts() { exportText.value = csv(filtered.value); showExport.value = true }
 const statusOptions = [{ value: 'all', label: '全部状态' }, { value: 'limited', label: '周限已满' }, { value: 'cards', label: '有重置卡' }, { value: 'automatic', label: '自动已开启' }, { value: 'pending', label: '结果待确认' }, { value: 'error', label: '检查异常' }, { value: 'unknown', label: '卡片未查询' }, { value: 'disabled', label: '已停用' }]
 const orderOptions = [{ value: 'name', label: '按账号名称' }, { value: 'used', label: '按周限用量' }, { value: 'expiry', label: '按卡片到期' }]
-const columns: TableColumn<Row>[] = [
+const baseColumns: TableColumn<Row>[] = [
   { key: 'identity', label: '账号', kind: 'identity', minWidth: 320 },
   { key: 'plan', label: '订阅', kind: 'status', width: 95, align: 'center' },
   { key: 'status', label: '状态', kind: 'status', width: 120 },
+  { key:'opFive',label:'5h 剩余 / 恢复',kind:'custom',width:145 },
+  { key:'opAuth',label:'授权',kind:'custom',width:105 },
+  { key:'opQuality',label:'质量',kind:'custom',width:108 },
   { key: 'weekly', label: '周限', kind: 'custom', width: 120 },
   { key: 'reset', label: '周限刷新时间', kind: 'datetime', width: 175 },
   { key: 'cards', label: '重置卡 / 到期时间', kind: 'custom', minWidth: 220 },
@@ -43,13 +54,16 @@ const columns: TableColumn<Row>[] = [
 ]
 const rowKey = (row: Row) => row.account.account_id
 const accountEmail = (row: Row) => row.account.email?.trim() || row.account.name
-const rowTitle = (row: Row) => accountEmail(row)
-const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning' : row.state.error ? 'error' : status(row) === '正常' ? 'success' : 'muted'
+const rowTitle = (row: Row) => [accountEmail(row),...(view(row)?.groups||[])].join(' · ')
+const columns=computed(()=>baseColumns.filter(c=>showOps.value||!c.key.startsWith("op")))
+const statusTone = (row: Row) => showOps.value&&view(row)&&health(view(row))!=='正常'?(view(row)?.reason||view(row)?.quality?.verdict==='degraded'?'error':'warning'):row.state.pending || isLimited(row) ? 'warning' : row.state.error ? 'error' : status(row) === '正常' ? 'success' : 'muted'
 </script>
 
 <template>
   <main class="quota-manager">
     <div v-if="preview" class="preview">本地预览数据</div>
+    <OpsCenter :ops="ops" :rows="rows" :blocked="blocked" @filter="applyOps" @reload="load()"/>
+    <div v-if="tab==='账号管理'">
     <div class="metrics">
       <ZCard padding="none" class="metric"><div><span>账号总数</span><strong>{{ rows.length }}</strong><small>非 Free 账号</small></div><span class="metric-icon tone-blue"><Users :size="20" /></span></ZCard>
       <ZCard padding="none" class="metric"><div><span>周限已满</span><strong>{{ limited }}</strong><small>等待额度恢复</small></div><span class="metric-icon tone-orange"><Gauge :size="20" /></span></ZCard>
@@ -64,6 +78,8 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
         <ZInput v-model="search" class="account-search" placeholder="搜索账号" clearable aria-label="搜索账号"><template #prefix><Search :size="16" /></template></ZInput>
         <ZSelect v-model="filter" class="status-filter" :options="statusOptions" aria-label="账号状态筛选" />
         <ZSelect v-model="membership" class="plan-filter" :options="planOptions" aria-label="会员标识筛选" />
+        <ZSelect v-model="filterOps" class="plan-filter" :options="opsOptions" aria-label="运维筛选" />
+        <ZButton size="small" @click="showOps=!showOps">{{showOps?'隐藏':'显示'}}运维列</ZButton>
         <ZSelect v-model="order" class="order-filter" :options="orderOptions" aria-label="账号排序" />
         <ZIconButton v-if="filteredActive" title="清除筛选" aria-label="清除筛选" @click="clearFilters"><FilterX :size="17" /></ZIconButton>
         <div class="toolbar-actions">
@@ -91,11 +107,14 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
 
       <div class="result-count" role="status">{{ loading ? '正在读取账号' : refreshing ? '正在更新快照' : '匹配 ' + filtered.length + ' 个 · 共 ' + rows.length + ' 个账号' }}</div>
       <ZTable :columns="columns" :data="visible" :row-key="rowKey" :loading="loading && !rows.length" :empty-text="loading ? '正在读取账号' : filteredActive ? '没有匹配账号' : '暂无账号'">
-        <template #identity="{ row }"><div class="account-cell"><span class="account-avatar" :class="`tone-${avatarTone(row.account.account_id)}`">{{ accountEmail(row).slice(0, 1).toUpperCase() }}</span><span class="account-name" :title="rowTitle(row)">{{ accountEmail(row) }}</span></div></template>
+        <template #identity="{ row }"><div class="account-cell"><span class="account-avatar" :class="`tone-${avatarTone(row.account.account_id)}`">{{ accountEmail(row).slice(0, 1).toUpperCase() }}</span><button class="account-name op-name" :title="rowTitle(row)" :disabled="!view(row)" @click="selectedOps=row.account.account_id">{{ accountEmail(row) }}<small v-if="showOps&&view(row)?.groups.length" class="sub">{{view(row)?.groups.join(' / ')}}</small></button></div></template>
         <template #plan="{ row }"><PlanBadge :plan="row.account.plan_type" /></template>
-        <template #status="{ row }"><span class="account-status" :class="`status-${statusTone(row)}`" :title="row.state.error || status(row)"><i></i>{{ status(row) }}</span></template>
+        <template #status="{ row }"><span class="account-status" :class="`status-${statusTone(row)}`" :title="row.state.error || status(row)"><i></i>{{showOps&&view(row)&&!row.state.pending&&!row.state.error?health(view(row)):status(row)}}</span></template>
+        <template #opFive="{row}">{{percent(five(view(row)))}}<small class="sub">{{countdown(view(row)?.reset[0],ops.time.value)}}</small></template>
+        <template #opAuth="{row}">{{auth(view(row))}}</template>
+        <template #opQuality="{row}">{{report?.summary.sources[1]?quality(view(row)):'未知'}}</template>
         <template #weekly="{ row }"><div v-if="week(row)" class="weekly-cell" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`"><div class="quota-value" :class="{ warning: isLimited(row) }">{{ week(row)?.used_percent == null ? '未知' : `${week(row)!.used_percent!.toFixed(1)}%` }}<span>已用</span></div><div class="quota-track"><i :class="{ exhausted: isLimited(row) }" :style="{ width: `${Math.min(100, Math.max(0, week(row)?.used_percent || 0))}%` }"></i></div><details v-if="weeks(row).length > 1" class="extra"><summary>其他周限</summary><span v-for="window in weeks(row)" :key="window.key">{{ window.key }} · {{ window.used_percent ?? '未知' }}%</span></details></div><span v-else class="muted">无周限数据</span></template>
-        <template #reset="{ row }"><span class="date" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`">{{ time(week(row)?.reset_at_ms) }}</span></template>
+        <template #reset="{ row }"><span class="date" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`">{{ time(week(row)?.reset_at_ms) }}<small v-if="view(row)" class="sub">{{countdown(view(row)?.reset[1],ops.time.value)}}</small></span></template>
         <template #cards="{ row }"><div class="credits-cell" :title="`卡片观测 ${time(row.state.cardsObservedAtMs)}`"><span class="credit-count" :class="{ muted: !row.state.cards || !row.state.cards.availableCount }"><TicketCheck :size="14" />{{ row.state.cards ? `${row.state.cards.availableCount} 张` : '未查询' }}</span><span v-for="card in selectable(row)" :key="card.id" class="expiry" :title="card.title || '用量重置'">{{ time(card.expiresAt) }}</span><span v-if="row.state.cards && row.state.cards.availableCount > 0 && !selectable(row).length" class="sub">到期信息待更新</span></div></template>
         <template #automatic="{ row }"><ZSwitch :model-value="settings.value.automatic && row.state.automatic" :disabled="blocked || !isAutomaticEligible(row)" :aria-label="`自动使用 ${row.account.name}`" :title="!row.account.enabled ? '账号已停用' : '自动使用重置卡'" @change="policy(row, $event)" /></template>
         <template #actions="{ row }"><div class="row-actions"><ZIconButton size="small" :title="`更新额度与卡片 ${row.account.name}`" :aria-label="`更新 ${row.account.name}`" :disabled="blocked || !canReset(row)" @click="refresh(row)"><RefreshCw :size="16" :class="{ spin: busy === row.account.account_id }" /></ZIconButton><ZIconButton size="small" :title="row.state.pending ? '继续确认原重置' : '查看并使用重置卡'" :aria-label="`重置卡 ${row.account.name}`" :disabled="blocked || (!canReset(row) && !row.state.pending)" @click="openCards(row)"><TicketCheck :size="17" /></ZIconButton></div></template>
@@ -104,6 +123,7 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
       <div v-if="settings.scan?.checkedAtMs" class="scan-time">最近巡检 {{ time(settings.scan.checkedAtMs) }}<span v-if="refreshing"> · 更新快照中</span></div>
     </div>
 
+    </div>
     <ZDialog v-model="showCards" :title="selected?.state.pending ? '确认原重置结果' : '主动重置卡'" width="36rem" :show-close="!consuming && !busy" :close-on-click-modal="!consuming && !busy" :close-on-press-escape="!consuming && !busy">
       <template v-if="selected">
         <p class="dialog-identity">{{ accountEmail(selected) }}</p>

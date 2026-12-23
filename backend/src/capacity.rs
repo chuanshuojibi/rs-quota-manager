@@ -4,7 +4,7 @@ use crate::host::{admin, fault, now};
 use gateway_plugin_sdk::{PluginFault, client::HostClient};
 use serde_json::{Value, json};
 
-fn exclusion(account: &Value) -> Option<&'static str> {
+pub fn exclusion(account: &Value) -> Option<&'static str> {
     let plan = account["planType"]
         .as_str()
         .unwrap_or_default()
@@ -55,7 +55,7 @@ fn exclusion(account: &Value) -> Option<&'static str> {
     None
 }
 
-fn remaining(quota: &Value, seconds: u64, timestamp: i64) -> Option<f64> {
+pub fn remaining(quota: &Value, seconds: u64, timestamp: i64) -> Option<f64> {
     let mut matches = quota["windows"].as_array()?.iter().filter(|w| {
         w["accountWide"] == true
             && w["windowSeconds"] == seconds

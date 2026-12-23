@@ -27,6 +27,15 @@ pub fn registration() -> ManagementRegistration {
     };
     ManagementRegistration {
         routes: vec![
+            route("GET", "api/ops/overview"),
+            route("GET", "api/ops/accounts"),
+            route("GET", "api/ops/account"),
+            route("GET", "api/ops/calendar"),
+            route("GET", "api/ops/events"),
+            route("GET", "api/ops/forecast"),
+            route("GET", "api/ops/settings"),
+            route("POST", "api/ops/settings"),
+            route("POST", "api/ops/action"),
             route("GET", "api/accounts"),
             route("GET", "api/capacity"),
             route("GET", "api/settings"),
@@ -84,6 +93,9 @@ struct SettingsRequest {
 }
 
 async fn handle_inner(call: TypedCall<ManagementRequest>) -> Result<Value, PluginFault> {
+    if call.request.path.starts_with("api/ops/") && call.payload.len() <= 8192 {
+        return crate::ops::request(&call).await;
+    }
     let host = &call.host;
     if call.request.method == "GET" {
         if !call.payload.is_empty() {
@@ -193,36 +205,7 @@ async fn handle_inner(call: TypedCall<ManagementRequest>) -> Result<Value, Plugi
             state.automatic = automation::enabled(&settings, &selection, &account, &state);
             Ok(json!({"state":state,"value":settings,"version":version}))
         }
-        "api/refresh" => {
-            let (mut state, version) = load::<AccountState>(host, &engine::key(id)).await?;
-            let account = engine::detail(host, id).await?;
-            engine::require_non_free(&account)?;
-            if account.provider_id != "openai" || account.authentication_kind != "oauth" {
-                return Err(fault("该账号不支持重置卡"));
-            }
-            let quota = host
-                .refresh_account_quota(QuotaFactsQuery {
-                    account_id: id.into(),
-                })
-                .await
-                .ok();
-            if let Some(q) = &quota {
-                state.note_recovery(q);
-            }
-            let refreshed = engine::refresh_cards(host, id, &mut state).await;
-            save(host, &engine::key(id), &state, version).await?;
-            refreshed?;
-            let quota = host
-                .quota_facts(QuotaFactsQuery {
-                    account_id: id.into(),
-                })
-                .await
-                .ok();
-            let (settings, _) = load::<Settings>(host, "settings").await?;
-            let (selection, _) = load::<Selection>(host, "automation").await?;
-            state.automatic = automation::enabled(&settings, &selection, &account, &state);
-            Ok(json!({"state":state,"quota":quota}))
-        }
+        "api/refresh" => refresh(host, id).await,
         "api/consume" | "api/retry" => {
             if call.request.path == "api/retry" && request.request_id.is_none() {
                 return Err(fault("缺少原操作标识"));
@@ -274,4 +257,38 @@ pub async fn handle(
         headers: vec![],
     })
     .with_payload(serde_json::to_vec(&value).map_err(|_| fault("响应编码失败"))?))
+}
+
+pub async fn refresh(
+    host: &gateway_plugin_sdk::client::HostClient,
+    id: &str,
+) -> Result<Value, PluginFault> {
+    let (mut state, version) = load::<AccountState>(host, &engine::key(id)).await?;
+    let account = engine::detail(host, id).await?;
+    engine::require_non_free(&account)?;
+    if account.provider_id != "openai" || account.authentication_kind != "oauth" {
+        return Err(fault("该账号不支持重置卡"));
+    }
+    let quota = host
+        .refresh_account_quota(QuotaFactsQuery {
+            account_id: id.into(),
+        })
+        .await
+        .ok();
+    if let Some(q) = &quota {
+        state.note_recovery(q);
+    }
+    let refreshed = engine::refresh_cards(host, id, &mut state).await;
+    save(host, &engine::key(id), &state, version).await?;
+    refreshed?;
+    let quota = host
+        .quota_facts(QuotaFactsQuery {
+            account_id: id.into(),
+        })
+        .await
+        .ok();
+    let (settings, _) = load::<Settings>(host, "settings").await?;
+    let (selection, _) = load::<Selection>(host, "automation").await?;
+    state.automatic = automation::enabled(&settings, &selection, &account, &state);
+    Ok(json!({"state":state,"quota":quota}))
 }

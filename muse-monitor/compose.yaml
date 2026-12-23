@@ -1,0 +1,19 @@
+services:
+  monitor:
+    build:
+      context: ..
+      dockerfile: muse-monitor/Dockerfile
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      MONITOR_PASSWORD_HASH: ${MONITOR_PASSWORD_HASH:?set an Argon2id hash}
+      MONITOR_WRITE_TOKEN: ${MONITOR_WRITE_TOKEN:?set a separate random write token}
+    volumes:
+      - monitor-data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+volumes:
+  monitor-data:

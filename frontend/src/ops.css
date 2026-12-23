@@ -1,0 +1,281 @@
+.ops {
+  --line: color-mix(in srgb, currentColor 11%, transparent);
+  --green: var(--z-color-green-on-container);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.ops nav,
+.op-line,
+.op-row,
+.op-sources,
+.op-link,
+.ops h3,
+.op-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ops nav {
+  padding: 4px;
+  gap: 4px;
+  background: var(--z-color-bg-container);
+  border-radius: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.ops button:not(.z-button),
+.op-name {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ops nav button,
+.op-link,
+.op-row,
+.op-name,
+.ops .metric {
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+}
+.ops nav button {
+  padding: 10px 18px;
+  border-radius: 9px;
+  text-align: center;
+}
+.ops nav button[aria-current],
+.ops nav button:hover,
+.ops button.op-row:hover,
+.ops .metric:hover {
+  background: var(--z-color-blue-container-strong);
+  color: var(--z-color-blue-on-container);
+}
+.ops button:disabled,
+.op-name:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.ops .op-link,
+.op-name:hover {
+  color: var(--z-color-blue-on-container);
+  gap: 4px;
+}
+.op-line,
+.op-row {
+  justify-content: space-between;
+}
+.op-line,
+.op-sources,
+.op-actions {
+  flex-wrap: wrap;
+}
+.ops .header {
+  margin: 12px 2px 14px;
+  font-size: 16px;
+}
+.ops .op-link,
+.ops small,
+.op-sources {
+  font-size: 12px;
+}
+.ops small,
+.op-sources {
+  color: var(--z-color-text-secondary);
+}
+.ops .op-panel {
+  background: var(--z-color-bg-container);
+  padding: 20px;
+  border-radius: 15px;
+  min-width: 0;
+}
+.ops section.op-panel,
+.op-grid {
+  margin-bottom: 16px;
+}
+.ops .metrics {
+  margin-bottom: 16px;
+}
+.ops h3 {
+  font-size: 15px;
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.op-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.op-grid section.op-panel {
+  margin: 0;
+}
+.op-grid:empty {
+  display: none;
+}
+.op-total {
+  font-size: 30px;
+  display: inline-block;
+  margin: 14px 4px 8px 0;
+  letter-spacing: -0.5px;
+}
+.op-bar {
+  height: 6px;
+  border-radius: 10px;
+  background: var(--line);
+  overflow: hidden;
+  margin: 6px 0 12px;
+}
+.op-bar div {
+  height: 100%;
+  border-radius: 10px;
+}
+.op-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  font-size: 13px;
+}
+.op-row small {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  max-width: 52%;
+}
+.op-row:last-child {
+  border-bottom: 0;
+}
+.op-warn {
+  padding: 12px 16px;
+  background: var(--z-color-orange-container);
+  border-radius: 10px;
+}
+.op-risk,
+.op-warn {
+  color: var(--z-color-orange-on-container);
+}
+.foot {
+  margin: 12px 0 16px;
+}
+.ops summary {
+  padding: 15px 0;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.op-sources {
+  gap: 12px 22px;
+  padding: 8px 2px;
+}
+.op-sources span:before {
+  content: '●';
+  color: var(--green);
+  margin-right: 6px;
+}
+.op-sources .op-risk:before {
+  color: inherit;
+}
+.op-log {
+  max-height: 150px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.op-actions {
+  margin-top: 16px;
+}
+.ops input[type='number'],
+.ops select {
+  font: inherit;
+  color: inherit;
+  background: var(--z-color-bg-container);
+  width: 100px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.trend {
+  margin: 16px 0 8px;
+}
+.trend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: var(--z-color-blue-on-container);
+  border-radius: 50%;
+}
+.trend i:last-of-type {
+  background: var(--z-color-green-on-container);
+}
+.graph {
+  position: relative;
+  margin: 8px 0;
+}
+.graph svg {
+  width: 100%;
+  height: 175px;
+  display: block;
+}
+.graph input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: crosshair;
+}
+.graph:focus-within {
+  outline: 1px solid var(--green);
+}
+@media (max-width: 760px) {
+  .ops nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ops nav button {
+    padding: 10px 0;
+    font-size: 13px;
+  }
+  .op-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .ops .op-panel {
+    padding: 14px;
+  }
+  .ops .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .ops .metric {
+    gap: 2px;
+  }
+  .ops .metric-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .ops .metric small {
+    font-size: 10px;
+  }
+  .op-line {
+    gap: 6px;
+  }
+  .ops .op-row {
+    font-size: 12px;
+  }
+  .graph svg {
+    height: 132px;
+  }
+}
+@media (min-width: 760px) {
+  [role='dialog']:has(.op-detail) {
+    justify-self: end;
+    align-self: stretch;
+    max-height: 100%;
+    margin: 0;
+  }
+}
+.ops nav,
+.ops .op-panel {
+  box-shadow: inset 0 0 0 1px var(--line);
+}

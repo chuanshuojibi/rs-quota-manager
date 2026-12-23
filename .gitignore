@@ -14,3 +14,7 @@ frontend/*.log
 .env.*
 *.pem
 *.key
+
+/muse-monitor/target/
+/muse-monitor/*.db*
+!/verification/ops-*

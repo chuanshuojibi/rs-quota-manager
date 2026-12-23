@@ -21,6 +21,13 @@ pub fn now() -> i64 {
         .as_millis() as i64
 }
 
+fn namespace(key: &str) -> &str {
+    if let Some(k) = key.strip_prefix("ops/") {
+        return k.split('/').next().unwrap_or("ops");
+    }
+    "quota-manager"
+}
+
 pub async fn load<T: DeserializeOwned + Default>(
     host: &HostClient,
     key: &str,
@@ -28,7 +35,7 @@ pub async fn load<T: DeserializeOwned + Default>(
     let reply = host
         .call(
             "host.state.get",
-            json!({"namespace":"quota-manager","key":key}),
+            json!({"namespace":namespace(key),"key":key}),
             vec![],
         )
         .await
@@ -51,7 +58,7 @@ pub async fn save<T: Serialize>(
     version: Option<u64>,
 ) -> Result<u64, PluginFault> {
     let params =
-        json!({"namespace":"quota-manager","key":key,"value":value,"expected_version":version});
+        json!({"namespace":namespace(key),"key":key,"value":value,"expected_version":version});
     let reply = host
         .call("host.state.put", params, vec![])
         .await
@@ -99,6 +106,9 @@ pub async fn admin(
         }
     }
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| fault("宿主响应无效"))?;
+    if path.starts_with("/api/admin/plugins/extensions/") && (200..300).contains(&reply.status) {
+        return Ok(value);
+    }
     if !(200..300).contains(&reply.status) || value.get("code").and_then(Value::as_u64) != Some(200)
     {
         let mut error = fault("宿主操作失败，请检查账号状态后重试");

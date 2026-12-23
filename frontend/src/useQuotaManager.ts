@@ -8,7 +8,7 @@ type Parameters = Omit<Settings, 'automatic'>
 const parameters = ({ checkIntervalSeconds, cardsRefreshSeconds, batchSize }: Settings): Parameters => ({ checkIntervalSeconds, cardsRefreshSeconds, batchSize })
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败'
 
-export function useQuotaManager() {
+export function useQuotaManager(ops: import("./ops").Ops) {
   const rows = ref<Row[]>([]), excludedPending = ref<Row[]>([])
   const loading = ref(false), refreshing = ref(false), busy = ref(''), error = ref(''), notice = ref('')
   const search = ref(''), filter = ref('all'), membership = ref('all'), order = ref('name'), page = ref(1), pageSize = ref(10)
@@ -33,7 +33,7 @@ export function useQuotaManager() {
   })
   const filtered = computed(() => {
     const query = search.value.trim().toLowerCase()
-    const matches = rows.value.filter(row => (!query || `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query))
+    const matches = rows.value.filter(row => (!ops.pool.value||ops.pool.value.has(row.account.account_id)) && (!query || `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query))
       && (membership.value === 'all' || planKey(row) === membership.value)
       && (filter.value === 'all' || (filter.value === 'limited' && isLimited(row)) || (filter.value === 'cards' && (row.state.cards?.availableCount ?? 0) > 0)
         || (filter.value === 'pending' && !!row.state.pending) || (filter.value === 'unknown' && !row.state.cards) || (filter.value === 'error' && !!row.state.error)
@@ -49,7 +49,7 @@ export function useQuotaManager() {
   const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
   const cardOptions = computed(() => selected.value ? selectable(selected.value) : [])
   const countOnly = computed(() => !!selected.value?.state.cards && selected.value.state.cards.availableCount > 0 && selected.value.state.cards.credits.length === 0)
-  const filteredActive = computed(() => !!search.value || filter.value !== 'all' || membership.value !== 'all')
+  const filteredActive = computed(() => ops.filterOps.value!=='all'||!!search.value || filter.value !== 'all' || membership.value !== 'all')
   let mutation = 0, stopped = false, poll: ReturnType<typeof setInterval> | undefined
 
   const capacity = ref<Awaited<ReturnType<typeof readCapacity>> | null>(null)
@@ -78,7 +78,7 @@ export function useQuotaManager() {
     else if (JSON.stringify(parameters(result.value)) === baseline.value) draftVersion.value = result.version
   }
   function resetDraft() { acceptSettings(settings.value, true) }
-  function clearFilters() { search.value = ''; filter.value = 'all'; membership.value = 'all' }
+  function clearFilters() { ops.filterOps.value='all'; search.value = ''; filter.value = 'all'; membership.value = 'all' }
   function applyRow(row: Row, result: { state: Row['state']; quota?: Row['quota'] }) {
     row.state = result.state
     if ('quota' in result) row.quota = result.quota ?? null
@@ -214,7 +214,7 @@ export function useQuotaManager() {
     } finally { consuming.value = false; confirmed.value = false; void updateCapacity() }
   }
   watch(cardOptions, options => { if (selectedCard.value && !options.some(card => card.id === selectedCard.value)) { selectedCard.value = options[0]?.id ?? ''; confirmed.value = false } })
-  watch([search, filter, membership, order, pageSize], () => { page.value = 1 })
+  watch([ops.filterOps,search, filter, membership, order, pageSize], () => { page.value = 1 })
   watch(pages, count => { page.value = Math.min(page.value, count) })
   function syncVisible() { if (!document.hidden && !stopped) void load(true) }
   onMounted(() => {

@@ -10,12 +10,22 @@
   "main": "bin/quota-manager",
   "runtime": "trustedProcess",
   "contributes": { "management": { "version": 2 }, "maintenance": { "version": 1 } },
-  "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+  "configurationSchema": { "type": "object", "properties": {"monitorToken":{"type":"string"},"monitorUrl":{"type":"string"}}, "additionalProperties": false },
+  "secretFields":["monitorToken"],
   "resources": { "web/index.html": "text/html", "web/app.js": "text/javascript", "web/app.css": "text/css", "LICENSES/NOTICE.md": "text/plain", "LICENSES/Apache-2.0.txt": "text/plain" },
   "state": [{
     "namespace": "quota-manager", "schemaVersion": 1,
     "schema": { "type": "object" },
     "maximumRecords": 10000, "maximumBytes": 16777216, "maximumValueBytes": 262144,
     "migratesFrom": []
-  }]
+  },
+    {"namespace":"ops","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history0","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history1","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history2","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history3","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history4","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history5","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]},
+    {"namespace":"history6","schemaVersion":1,"schema":{"type":"object"},"maximumRecords":10000,"maximumBytes":16777216,"maximumValueBytes":262144,"migratesFrom":[]}
+  ]
 }
