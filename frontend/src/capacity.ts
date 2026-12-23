@@ -46,16 +46,20 @@ export async function readCapacity(stopped = () => false) {
         continue
       }
       result.eligible++
-      if (row.five === null || row.week === null) {
-        const label = row.week !== null ? '5 小时' : row.five !== null ? '周限' : '两个窗口'
-        details.push({ id: row.id, reason: label + '缺少有效快照' })
+      if (row.week === null) {
+        details.push({ id: row.id, reason: '周限缺少有效快照，两个窗口均未计入' })
+        continue
       }
-      for (const key of ['five', 'week'] as const) {
-        const remaining = row[key]
-        if (remaining === null) continue
-        result[key].sum += remaining
-        result[key].known++
+      result.week.sum += row.week
+      result.week.known++
+      // 兼容旧版接口及预览数据中周限耗尽后仍有余额的短窗口
+      const five = row.week === 0 ? 0 : row.five
+      if (five === null) {
+        details.push({ id: row.id, reason: '5 小时缺少有效快照' })
+        continue
       }
+      result.five.sum += five
+      result.five.known++
     }
     if (!boolean(data.more, '分页状态')) {
       return result

@@ -181,14 +181,14 @@ try {
   assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
   const summary = await request('api/capacity', undefined, 'page=1')
   assert.deepEqual(summary.value, { total: 12, more: false, rows: [
-    { id: 'test', five: 75, week: 40 }, { id: 'missing', five: 50, week: null },
+    { id: 'test', five: 75, week: 40 }, { id: 'missing', five: null, week: null },
     { id: 'disabled', excluded: 'disabled' }, { id: 'unknown', excluded: 'plan' },
     { id: 'error', excluded: 'error' }, { id: 'external', excluded: 'unsupported' },
     { id: 'key', excluded: 'unsupported' }, { id: 'expired', excluded: 'authorization' },
-    { id: 'limited', five: 0, week: 80 }, { id: 'exhausted', five: 90, week: 0 },
+    { id: 'limited', five: 0, week: 80 }, { id: 'exhausted', five: 0, week: 0 },
     { id: 'paused', five: 75, week: 40 },
   ] })
-  check('Each quota window counts independently and exclusions expose only an ID and reason')
+  check('Weekly exhaustion and missing weekly data gate five-hour capacity and exclusions expose only an ID and reason')
   const page = await request('api/accounts'); assert.equal(page.status, 200); assert.equal(page.value.accounts.length, 2); assert.equal(page.value.nextCursor, 'acct_002'); assert.equal(page.value.accounts[0].account.name, accounts[0].name)
   assert.equal(page.value.accounts[0].account.plan_type, 'team'); assert.equal(page.value.accounts[1].account.enabled, false)
   assert.ok(page.value.accounts.every(row=>!row.state.automatic))

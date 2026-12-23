@@ -29,7 +29,7 @@ const format = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximu
           </div>
         </div>
       </div>
-      <footer>按非 Free 账号的宿主快照分别计算，单个窗口耗尽记 0，另一个窗口保留余额。不同套餐等权，不受列表筛选影响。</footer>
+      <footer>周限耗尽时，5 小时余额也记 0。周限未知时，两项均不计入。5 小时耗尽不影响周限统计。</footer>
       <details v-if="data?.details.length">
         <summary>查看排除及缺失明细（{{ data.details.length }}）</summary>
         <ul>

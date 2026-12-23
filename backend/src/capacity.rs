@@ -122,11 +122,14 @@ pub async fn page(host: &HostClient, query: &str) -> Result<Value, PluginFault> 
         if let Some(reason) = exclusion(a) {
             rows.push(json!({"id": id, "excluded": reason}));
         } else {
-            rows.push(json!({
-                "id": id,
-                "five": remaining(&a["quota"], 18000, timestamp),
-                "week": remaining(&a["quota"], 604800, timestamp)
-            }));
+            let week = remaining(&a["quota"], 604800, timestamp);
+            // 周限是使用短窗口的前提，两种百分比的基数不同
+            let five = match week {
+                None => None,
+                Some(0.0) => Some(0.0),
+                Some(_) => remaining(&a["quota"], 18000, timestamp),
+            };
+            rows.push(json!({"id": id, "five": five, "week": week}));
         }
     }
     Ok(json!({"rows":rows,"total":total,"more":offset + 50 < total}))

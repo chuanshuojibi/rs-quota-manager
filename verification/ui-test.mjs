@@ -28,7 +28,7 @@ try {
     assert.match(details, /非 OpenAI OAuth 账号/)
     assert.match(details, /5 小时缺少有效快照/)
     await summary.locator('summary').click()
-    assert.equal(await summary.locator('b').count(), 2)
+    assert.deepEqual(await summary.locator('b').allTextContents(), ['25.55', '18.37'])
     if (process.env.UI_SHOTS) await page.screenshot({ path: process.env.UI_SHOTS + '/capacity-' + width + '.png' })
     const initial = await count.innerText()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)

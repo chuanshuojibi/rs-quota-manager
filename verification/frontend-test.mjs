@@ -33,15 +33,20 @@ try {
   assert.deepEqual(await readCapacity(), { eligible: 3, excluded: 0, details: [{ id: 'c', reason: '5 小时缺少有效快照' }], five: { sum: 125, known: 2 }, week: { sum: 150, known: 3 } })
   pages[1] = [{ id: 'b', five: 0, week: 80 }, { id: 'c', five: 90, week: 0 }, { id: 'd', excluded: 'disabled' }]
   assert.deepEqual(await readCapacity(), { eligible: 3, excluded: 1, details: [{ id: 'd', reason: '已停用' }],
-    five: { sum: 165, known: 3 }, week: { sum: 120, known: 3 } })
-  check('Exhausted windows count as zero without removing the other balance')
+    five: { sum: 75, known: 3 }, week: { sum: 120, known: 3 } })
+  check('Weekly exhaustion zeroes both windows while five-hour exhaustion preserves weekly capacity')
+  pages[1] = [{ id: 'b', five: 100, week: null }, { id: 'c', five: null, week: 0 }, { id: 'd', five: 100, week: 1 }]
+  assert.deepEqual(await readCapacity(), { eligible: 4, excluded: 0,
+    details: [{ id: 'b', reason: '周限缺少有效快照，两个窗口均未计入' }],
+    five: { sum: 175, known: 3 }, week: { sum: 41, known: 3 } })
+  check('Unknown weekly quota suppresses both balances and positive weekly quota preserves five-hour percentage')
   pages[1] = [first]
   await assert.rejects(readCapacity(), /分页异常/)
   pages[1] = [{ ...second, week: 105 }]
   await assert.rejects(readCapacity(), /百分比无效/)
   pages.splice(0, 2, [])
   assert.equal((await readCapacity()).eligible, 0)
-  check('Independent window totals, missing values, empty list, duplicate pages and invalid percentages')
+  check('Window totals, missing values, empty list, duplicate pages and invalid percentages')
   let response = reply({ value: { automatic: false, checkIntervalSeconds: 30, cardsRefreshSeconds: 3600, batchSize: 20 }, version: null })
   window.codexProxyPlugin = { version: 2, theme: 'light', request: async input => { calls.push(input); return response } }
   assert.equal((await api.settings()).value.automatic, false)
