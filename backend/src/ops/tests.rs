@@ -168,3 +168,36 @@ fn intermittent_failure_does_not_clear_source_alert() {
         );
     }
 }
+
+#[test]
+fn insights_do_not_turn_missing_data_into_zero() {
+    let mut data = vec![
+        Point {
+            at: H,
+            predicted: Some([1., 4.]),
+            ..Default::default()
+        },
+        Point {
+            at: H * 2,
+            actual: Some([3., 3.]),
+            elapsed: STEP,
+            coverage: 1.,
+            used: [0.2, 0.3],
+            ..Default::default()
+        },
+    ];
+    let stats = statistics(&data, H * 2);
+    assert_eq!(stats[0]["mae"], json!([2., 1.]));
+    assert_eq!(stats[0]["used"], json!([0.2, 0.3]));
+    data[0].at -= STEP;
+    assert!(statistics(&data, H * 2)[0]["mae"].is_null());
+    assert!(statistics(&[], H)[0]["used"].is_null());
+    assert_eq!(
+        source::read(
+            &json!({"subscription":{"expiresAt":"2026-01-01T08:00:00+08:00"}}),
+            0
+        )
+        .expires,
+        Some(1767225600000)
+    );
+}

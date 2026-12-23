@@ -5,6 +5,7 @@ mod capacity;
 mod engine;
 mod host;
 mod management;
+mod metrics;
 mod model;
 mod ops;
 

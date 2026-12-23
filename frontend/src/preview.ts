@@ -27,7 +27,7 @@ export function installPreview() {
         const h=3600000
         const items=rows.filter(r=>!isFree(r)).map((r,i)=>{
           const w=r.quota?.windows[0]
-          return {id:r.account.account_id,reason:!r.account.enabled?'disabled':!w?'unsupported':null,status:'normal',groups:['默认分组'],observed:stamp-40000,
+          return {id:r.account.account_id,expires:stamp+(i+1)*h*16,reason:!r.account.enabled?'disabled':!w?'unsupported':null,status:'normal',groups:['默认分组'],observed:stamp-40000,
           auth:null,quality:i===3?{verdict:'degraded',at:stamp-h,method:'指纹'}:i<30?{verdict:'no_match',at:stamp-h}:null,
           raw:[i===0?null:i===1?0:1-i%80/100,w?1-(w.used_percent??0)/100:null],reset:[stamp+(i+1)*420000,w?.reset_at_ms],cards:r.state.cards?.availableCount}
         })
@@ -36,7 +36,11 @@ export function installPreview() {
         const scenario=new URLSearchParams(location.search).get('forecast')
         const curve=(t:number)=>Array.from({length:97},(_,i)=>({at:t+i*h/4,balance:[sum(0)-i*.23+Math.floor(i/14)*2.2,sum(1)-i*.14+Math.floor(i/24)*2.4],unmet:[0,0]}))
         switch(input.path.slice(8)){
-          case 'overview':return encode({version:1,at:stamp,ok:[stamp,stamp],errors:[],alerts:[{kind:'quality',level:2,count:1,at:stamp-h},{kind:'coverage',level:1,count:1,at:stamp-1800000}],summary:{
+          case 'daily':{
+            const params=new URLSearchParams(input.query), start=Number(params.get('start')), today=Math.floor((stamp+8*h)/(24*h))
+            return encode({items:Array.from({length:Number(params.get('count'))},(_,i)=>start+i).filter(day=>day<=today&&day>=today-179&&day%17!==0).map(day=>({day,at:day===today?stamp:null,samples:day===today?117:284,usage:[(day*13%19)+.23,(day*7%13)+.41]}))})
+          }
+          case 'overview':return encode({version:1,insights:{ms:83,resources:[{cpu:0.12,rss:13500321},{cpu:0.04,rss:17520000},{cpu:0.33,rss:33200000}],windows:[1,6,24,168].map(hours=>({hours,used:[hours*.8,hours*.42],duration:hours*h,mae:[.31,.22],samples:hours*12}))},at:stamp,ok:[stamp,stamp],errors:[],alerts:[{kind:'quality',level:2,count:1,at:stamp-h},{kind:'coverage',level:1,count:1,at:stamp-1800000}],summary:{
             total:items.length,eligible:valid.length,ready:valid.filter(r=>r.raw[0]&&r.raw[1]&&r.quality?.verdict!=='degraded').length,exhausted:valid.filter(r=>!r.raw[1]).length,
             auth:0,degraded:1,checked:30,missing:1,balance:[sum(0),sum(1)],adjusted:[sum(0,true),sum(1,true)],sources:[true,true],coverage:37/38}})
           case 'accounts':return encode({total:items.length,items})
@@ -52,6 +56,7 @@ export function installPreview() {
             return encode({forecast:{points:scenario==='cold'?[]:points,threshold:2,rate:[.92,.56],hours:scenario==='cold'?0.5:24,minimum:[0,1].map(k=>Math.min(...points.map(p=>p.balance[k])))},history:curve(stamp-24*h)})
           }
           case 'settings':return encode({configured:false,version:null,value:data.value||{enabled:false,low:3,critical:1,forecast:2,burst:3,coverage:.9}})
+          case 'expiry':return encode({expires:stamp+24*h})
           case 'events':return encode({items:[{id:items[3].id,at:stamp-h,label:'确认降智'}]})
           case 'action':return encode({ok:true})
         }

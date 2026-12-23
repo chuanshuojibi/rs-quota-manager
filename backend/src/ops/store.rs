@@ -94,7 +94,7 @@ pub async fn archive(
         &json!({"day":d,"hours":hours}),
     )
     .await?;
-    put(h,&format!("ops/ops/daily/{}",d%180),&json!({"day":d,"latest":s.snap.summary,"samples":today.len(),"usage":([0,1]).map(|i|today.iter().map(|p|p.used[i]).sum::<f64>())})).await?;
+    put(h,&format!("ops/ops/daily/{}",d%180),&json!({"day":d,"latest":s.snap.summary,"at":at,"observations":today.iter().filter(|p|p.elapsed>0 && p.coverage>0.).count(),"samples":today.len(),"usage":([0,1]).map(|i|today.iter().map(|p|p.used[i]).sum::<f64>())})).await?;
     put(
         h,
         &format!("ops/ops/day/{}", d % 30),

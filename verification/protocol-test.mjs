@@ -90,6 +90,13 @@ async function callback(meta, payload) {
       handles.set(handle, Buffer.from(JSON.stringify(info)))
       return result(meta.id,{status:200,version:'HTTP/1.1',headers:[],body:{kind:'handle',handle},response:null,session:false})
     }
+    if (url.pathname === '/api/admin/accounts/personal-info') {
+      assert.equal(meta.params.method,'GET')
+      assert.equal(url.searchParams.get('accountId'),'test')
+      const handle='expiry_'+ ++handleSequence
+      handles.set(handle,Buffer.from(JSON.stringify({code:200,data:{profile:{name:'private'},subscription:{expiresAt:'2027-01-01T08:00:00+08:00'}}})))
+      return result(meta.id,{status:200,version:'HTTP/1.1',headers:[],body:{kind:'handle',handle},response:null,session:false})
+    }
     if (url.pathname === '/api/admin/accounts') {
       assert.equal(meta.params.method, 'GET')
       assert.equal(url.searchParams.has('provider'), false)
@@ -218,7 +225,7 @@ try {
       linked.set(name,JSON.parse(execFileSync(process.execPath,[process.argv[1],path],{encoding:'utf8',env:{...process.env,OPS_PEER:name}})))
     }
   }
-  assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 18)
+  assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 20)
   check('RPC v7 handshake and management registration')
   assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
   const summary = await request('api/capacity', undefined, 'page=1')
@@ -246,6 +253,24 @@ try {
   await scan(); assert.equal(posts.length, 0); check('Automatic consumption is off by default')
   const op=await request('api/ops/overview')
   assert.ok(op.value.at, JSON.stringify(op.value))
+  assert.equal(op.value.insights.windows.length,4)
+  assert.equal(op.value.insights.resources.length,3)
+  if(process.env.OPS_LINK)for(const item of linked.values())assert.ok('cpu' in item.summary.metrics && 'rss' in item.summary.metrics)
+  assert.equal((await request('api/ops/expiry',{accountId:'disabled'})).status,400)
+  assert.deepEqual((await request('api/ops/expiry',{accountId:'test'})).value,{expires:1798761600000})
+  assert.equal((await request('api/ops/accounts')).value.items.find(r=>r.id==='test').expires,1798761600000)
+  check('Process metrics and on-demand subscription expiry without profile data')
+  const today=Math.floor((op.value.at+28800000)/86400000)
+  const dailyKey=d=>'ops/ops/daily/'+d%180
+  records.set(dailyKey(today-1),{version:1,schema_version:1,value:{day:today-1,samples:287,usage:[12.54,0],latest:{private:'not public'}}})
+  records.set(dailyKey(today-2),{version:1,schema_version:1,value:{day:today-182,samples:288,usage:[1,2]}})
+  const daily=(await request('api/ops/daily',undefined,'start='+(today-2)+'&count=3')).value.items
+  assert.deepEqual(daily.map(x=>x.day),[today-1,today])
+  assert.deepEqual(daily[0].usage,[12.54,0])
+  assert.equal(daily[1].usage,null)
+  assert.ok(!('latest' in daily[0]))
+  assert.equal((await request('api/ops/daily',undefined,'start='+today+'&count=32')).status,400)
+  check('Daily usage skips stale slots, distinguishes zero from missing samples and bounds reads')
   assert.equal(op.value.summary.degraded,1)
   assert.equal(op.value.summary.eligible,5)
   assert.deepEqual(op.value.summary.balance,[1.5,1.6])

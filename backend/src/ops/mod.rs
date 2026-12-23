@@ -39,6 +39,8 @@ impl Default for Settings {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    insights: Value,
     snap: Snapshot,
     forecast: Forecast,
     slot: usize,
@@ -102,12 +104,14 @@ async fn collect(
     cfg: &Settings,
     at: i64,
 ) -> Result<(), PluginFault> {
+    let started = std::time::Instant::now();
     let old = store::current(h, s).await?;
     let index: BTreeMap<_, _> = old.iter().map(|r| (&r.id, r)).collect();
     let mut rows = source::accounts(h, at).await?;
     let views = admin(h, "GET", source::VIEWS, None)
         .await
         .unwrap_or_default();
+    let mut resources = [crate::metrics::sample(), Value::Null, Value::Null];
     let mut sources = [false; 2];
     for (k, page) in ["reauth-manager", "modeltrace-health"]
         .into_iter()
@@ -119,7 +123,8 @@ async fn collect(
         )
         .await
         {
-            Ok(Ok(mut map)) => {
+            Ok(Ok((mut map, metrics))) => {
+                resources[k + 1] = json!(metrics);
                 sources[k] = true;
                 s.ok[k] = at;
                 s.errors[k].clear();
@@ -181,9 +186,26 @@ async fn collect(
         balance: sum.balance.map(|v| v.unwrap_or_default()),
         used: sum.used,
         coverage: sum.coverage,
+        predicted: None,
+        actual: if sources[1] && sum.coverage == 1. && sum.eligible > 0 {
+            sum.adjusted[0].zip(sum.adjusted[1]).map(|(a, b)| [a, b])
+        } else {
+            None
+        },
         elapsed: if elapsed <= 3 * STEP { elapsed } else { 0 },
     });
     s.forecast = predict(&rows, &points, cfg);
+    if let Some(last) = points.last_mut()
+        && last.actual.is_some()
+    {
+        last.predicted = s
+            .forecast
+            .points
+            .get(4)
+            .filter(|p| p.at == at + H)
+            .map(|p| p.balance);
+    }
+    s.insights = json!({"resources":resources,"windows":statistics(&points,at)});
     sum.minimum = s.forecast.points.first().map(|_| s.forecast.minimum);
     sum.risk = s.forecast.risk;
     alerts::transition(s, cfg, s.recent.len());
@@ -195,6 +217,7 @@ async fn collect(
         store::pack(&next)?,
     )
     .await?;
+    s.insights["ms"] = json!(started.elapsed().as_millis());
     Ok(())
 }
 pub async fn note_failure(h: &HostClient) -> Result<(), PluginFault> {

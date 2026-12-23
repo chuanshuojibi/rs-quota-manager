@@ -93,6 +93,29 @@ fn refresh(db: &Connection, t: i64) -> rusqlite::Result<()> {
 pub fn feed(db: &Connection, t: i64) -> rusqlite::Result<Value> {
     page_data(db, t, "/api/v1/feed")
 }
+fn compare(reports: &mut [Value]) {
+    for i in 1..reports.len() {
+        let (recent, older) = reports.split_at_mut(i);
+        let today = &mut recent[i - 1];
+        let prev = &older[0];
+        let enough = |r: &Value| r["count"].as_u64().unwrap_or(0) >= 260;
+        if !enough(today)
+            || !enough(prev)
+            || today["at"]
+                .as_i64()
+                .zip(prev["at"].as_i64())
+                .is_none_or(|(t, p)| t.checked_sub(p) != Some(DAY))
+        {
+            continue;
+        }
+        let changes = [0usize, 1].map(|k| {
+            let before = prev["used"][k].as_f64()?;
+            let after = today["used"][k].as_f64()?;
+            (before > 0.).then(|| 100. * (after - before) / before)
+        });
+        today["usedChangePct"] = json!(changes);
+    }
+}
 pub fn page_data(db: &Connection, t: i64, path: &str) -> rusqlite::Result<Value> {
     refresh(db, t)?;
     let (event_limit, report_limit) = match path {
@@ -106,10 +129,19 @@ pub fn page_data(db: &Connection, t: i64, path: &str) -> rusqlite::Result<Value>
     let mut q = db.prepare("SELECT id,at,kind,level,n FROM events ORDER BY id DESC LIMIT ?")?;
     let events=q.query_map([event_limit],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"at":r.get::<_,i64>(1)?,"kind":serde_json::from_str::<Kind>(&r.get::<_,String>(2)?).ok(),"level":r.get::<_,i64>(3)?,"count":r.get::<_,i64>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
     let mut q = db.prepare("SELECT data FROM reports ORDER BY day DESC LIMIT ?")?;
-    let reports: Vec<Value> = q
-        .query_map([report_limit], |r| r.get::<_, String>(0))?
+    let mut reports: Vec<Value> = q
+        .query_map(
+            [if report_limit > 0 {
+                report_limit + 1
+            } else {
+                0
+            }],
+            |r| r.get::<_, String>(0),
+        )?
         .filter_map(|v| serde_json::from_str(&v.ok()?).ok())
         .collect();
+    compare(&mut reports);
+    reports.truncate(report_limit);
     Ok(json!({"version":1,"stale":stale,"snapshot":snapshot,"events":events,"reports":reports}))
 }
 
@@ -117,6 +149,18 @@ pub fn page_data(db: &Connection, t: i64, path: &str) -> rusqlite::Result<Value>
 mod tests {
     use super::*;
 
+    #[test]
+    fn daily_change_needs_two_observed_days() {
+        let mut data = [
+            json!({"at":DAY,"used":[3.,1.],"count":288}),
+            json!({"at":0,"used":[2.,0.],"count":259}),
+        ];
+        compare(&mut data);
+        assert!(data[0]["usedChangePct"].is_null());
+        data[1]["count"] = json!(260);
+        compare(&mut data);
+        assert_eq!(data[0]["usedChangePct"], json!([50., null]));
+    }
     #[test]
     #[ignore = "local benchmark"]
     fn monitor_load() {

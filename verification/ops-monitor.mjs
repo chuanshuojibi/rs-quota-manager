@@ -32,7 +32,7 @@ const service = spawn(bin, [], {
 })
 let browser
 try {
-  browser = await chromium.launch()
+  browser = await chromium.launch({executablePath:process.env.CHROME_BIN})
   const page = await browser.newPage({ viewport: { width: 1050, height: 900 } })
   const ingest = async (v) =>
     fetch(url + '/api/v1/snapshots', {
@@ -59,7 +59,8 @@ try {
   await page.getByRole('link', { name: '日报' }).click()
   await page.getByText(/每日运维报告/).waitFor()
   await page.getByRole('button', { name: '退出' }).click()
-  assert.equal((await page.goto(url + '/api/v1/feed')).status(), 401)
+  await page.getByLabel('只读口令').waitFor({timeout:5000})
+  assert.equal((await page.request.get(url + '/api/v1/feed')).status(),401)
   console.log(
     'PASS quota-manager → local monitor → Chromium, login, private feed, redaction, events, reports and logout',
   )

@@ -6,6 +6,9 @@ import { ZSwitch } from '@codex-proxy/ui/switch'
 import { Activity, CalendarDays, Clock3, Gauge, RefreshCw, ShieldAlert, Users, ChevronRight } from '@lucide/vue'
 import RecoveryCalendar from './RecoveryCalendar.vue'
 import { recoveries } from './recovery'
+import Insights from './Insights.vue'
+import UsageCalendar from './UsageCalendar.vue'
+import ExpiryCalendar from './ExpiryCalendar.vue'
 import Trend from './Trend.vue'
 import ForecastCard from './ForecastCard.vue'
 import {
@@ -32,7 +35,7 @@ import './ops.css'
 const props = defineProps<{ ops: Ops; rows: Row[]; blocked: boolean }>()
 const emit = defineEmits<{ filter: [key: string]; reload: [] }>()
 const { report, trend, tab, list, byId, problem, update, updating, time, stale, selectedOps } = props.ops
-const tabs = ['运维总览', '账号管理', '容量分析', '恢复日历', '异常中心', '设置']
+const tabs = ['运维总览', '账号管理', '容量分析', '恢复日历', '到期日历', '异常中心', '设置']
 const s = computed(() => report.value?.summary)
 const forecast = computed(() => trend.value?.forecast)
 const index = computed(() => new Map(props.rows.map((r) => [r.account.account_id, r])))
@@ -94,12 +97,43 @@ const metrics = computed(() => [
     tone: 'purple',
   },
 ])
+const dueSoon = computed(() => {
+  const soon = (at?: number | null) => at != null && at > time.value && at <= time.value + 86400000
+  return (
+    list.value.filter((r) => soon(r.expires)).length +
+    props.rows.reduce(
+      (n, r) =>
+        n +
+        (r.state.cards?.credits.filter((c) => c.status === 'available' && soon(Date.parse(c.expiresAt || ''))).length ??
+          0),
+      0,
+    )
+  )
+})
 const calendar = computed(() => recoveries(list.value, time.value))
 const until = (v?: number | null) => countdown(v, time.value)
 const jump = (key: string) => {
   if (['coverage', 'authorization', 'quality'].includes(key)) emit('filter', key)
   else tab.value = key === 'source' ? '设置' : '容量分析'
 }
+const past = ref(false)
+watch(tab, () => {
+  past.value = false
+})
+const logMode = ref('全部事件')
+const shownLogs = computed(() => {
+  if (logMode.value === '操作审计') return logs.value.filter((e) => e.ref)
+  if (logMode.value === '全部事件') return logs.value
+  const groups = new Map<string, Entry & { count: number }>()
+  for (const e of logs.value) {
+    if (e.ref) continue
+    const key = JSON.stringify([e.id, e.label])
+    const old = groups.get(key)
+    if (old) old.count++
+    else groups.set(key, { ...e, count: 1 })
+  }
+  return [...groups.values()].map((e) => ({ ...e, label: e.count > 1 ? e.label + ' × ' + e.count : e.label }))
+})
 const loadingLogs = ref(false)
 const beijingDay = computed(() => Math.floor((time.value + 8 * 3600000) / 86400000))
 watch(tab, () => {
@@ -197,6 +231,20 @@ async function run() {
     action.value = ''
   }
 }
+async function readExpiry() {
+  const id = selectedOps.value
+  if (!id || running.value) return
+  running.value = true
+  try {
+    const { expires } = await post<{ expires: number }>('expiry', { accountId: id })
+    list.value = list.value.map((r) => (r.id === id ? { ...r, expires } : r))
+    feedback.value = '已更新订阅到期日'
+  } catch (e) {
+    feedback.value = (e as Error).message
+  } finally {
+    running.value = false
+  }
+}
 const dialog = computed({
   get: () => !!selected.value,
   set: (v) => {
@@ -252,12 +300,13 @@ const disabled = (k: string) =>
               <span class="metric-icon" :class="'tone-' + m.tone"><component :is="m.icon" :size="19" /></span>
             </button>
           </div>
+          <button class="op-row op-link" @click="tab = '到期日历'">
+            已知到期 · 未来 24 小时 {{ dueSoon }} 项 <ChevronRight :size="15" />
+          </button>
           <div class="op-grid">
             <section v-for="k in [0, 1]" :key="k" class="op-panel">
               <div class="op-line">
-                <h3>
-                  <component :is="k ? CalendarDays : Clock3" :size="18" />{{ k ? '周限' : '5 小时' }}剩余额度
-                </h3>
+                <h3><component :is="k ? CalendarDays : Clock3" :size="18" />{{ k ? '周限' : '5 小时' }}剩余额度</h3>
                 <button class="op-link" @click="tab = '容量分析'">分析 <ChevronRight :size="15" /></button>
               </div>
               <strong class="op-total">{{ num(s.balance[k]) }}</strong> 个满额账号
@@ -282,6 +331,7 @@ const disabled = (k: string) =>
           </div>
         </template>
         <template v-if="tab === '容量分析' || tab === '运维总览'">
+          <Insights v-if="tab === '容量分析' && report.insights" :report="report" />
           <ForecastCard
             v-if="forecast"
             :forecast="forecast"
@@ -325,8 +375,26 @@ const disabled = (k: string) =>
             </button>
           </section>
         </div>
+        <Insights v-if="tab === '运维总览' && report.insights" :report="report" resources />
+        <template v-if="tab === '到期日历' || tab === '恢复日历'">
+          <div class="op-actions" style="margin-bottom: 14px">
+            <ZButton :type="!past ? 'primary' : 'default'" @click="past = false">{{
+              tab === '到期日历' ? '到期安排' : '恢复安排'
+            }}</ZButton>
+            <ZButton :type="past ? 'primary' : 'default'" @click="past = true">历史消耗</ZButton>
+          </div>
+          <UsageCalendar v-if="past" :now="time" :at="report.at" />
+        </template>
+        <ExpiryCalendar
+          v-if="tab === '到期日历' && !past"
+          :list="list"
+          :rows="rows"
+          :now="time"
+          :name="name"
+          @open="selectedOps = $event"
+        />
         <RecoveryCalendar
-          v-if="tab === '恢复日历'"
+          v-if="tab === '恢复日历' && !past"
           :events="calendar"
           :now="time"
           :name="name"
@@ -335,16 +403,28 @@ const disabled = (k: string) =>
         <section v-if="tab === '异常中心'" class="op-panel">
           <div class="op-line">
             <h3>账号事件</h3>
+            <select v-model="logMode" aria-label="记录类型">
+              <option>全部事件</option>
+              <option>合并同类事件</option>
+              <option>操作审计</option>
+            </select>
             <select v-model="day" aria-label="事件日期">
               <option v-for="i in 90" :key="i" :value="i - 1">
                 {{ clock(time - (i - 1) * 86400000).slice(0, 5) }}
               </option>
             </select>
           </div>
+          <p v-if="logMode === '操作审计'">
+            <small>仅记录运维中心的手动快捷操作。提交成功不代表目标任务已完成。</small>
+          </p>
           <p v-if="loadingLogs">正在加载事件…</p>
-          <p v-else-if="!message && !logs.length">当天暂无记录</p>
-          <button v-for="(e, i) in logs" :key="i" class="op-row" @click="selectedOps = e.id">
-            <span>{{ clock(e.at) }} · {{ e.label }}</span
+          <p v-else-if="!message && !shownLogs.length">当天暂无记录</p>
+          <button v-for="(e, i) in shownLogs" :key="i" class="op-row" @click="selectedOps = e.id">
+            <span
+              >{{ clock(e.at) }} · {{ e.label
+              }}<small v-if="e.ref" style="display: block; white-space: normal; overflow-wrap: anywhere"
+                >请求 {{ e.ref }}</small
+              ></span
             ><small>{{ name(e.id) }}</small>
           </button>
         </section>
@@ -353,8 +433,7 @@ const disabled = (k: string) =>
         <h3>预警阈值</h3>
         <form @submit.prevent="save">
           <label v-for="v in settings" :key="v.k" class="op-row"
-            >{{ v.title
-            }}<input type="number" v-model.number="config.value[v.k]" :step="v.step" :min="v.step" required
+            >{{ v.title }}<input type="number" v-model.number="config.value[v.k]" :step="v.step" :min="v.step" required
           /></label>
           <label class="op-row"
             >同步至 Muse 只读服务<ZSwitch
@@ -362,9 +441,7 @@ const disabled = (k: string) =>
               :disabled="!config.configured && !config.value.enabled"
           /></label>
           <p>
-            {{
-              config.configured ? '写入配置就绪' : '请在宿主实例设置填写 monitorUrl 和独立敏感字段 monitorToken。'
-            }}
+            {{ config.configured ? '写入配置就绪' : '请在宿主实例设置填写 monitorUrl 和独立敏感字段 monitorToken。' }}
             仅发送统计、告警和恢复信息。
           </p>
           <p>
@@ -377,8 +454,7 @@ const disabled = (k: string) =>
       <div v-if="s && report?.at" class="op-sources">
         <span>周限管理 · {{ stale ? '数据过期' : '正常' }}</span
         ><span v-for="(label, k) in ['重新授权', '降智检测']" :key="label" :class="{ 'op-risk': !s.sources[k] }"
-          >{{ label }} ·
-          {{ s.sources[k] ? '正常' : report.errors[k] + ' · 上次成功 ' + clock(report.ok[k]) }}</span
+          >{{ label }} · {{ s.sources[k] ? '正常' : report.errors[k] + ' · 上次成功 ' + clock(report.ok[k]) }}</span
         ><span v-if="report.compact">历史明细超限，已保留汇总</span>
       </div>
     </template>
@@ -395,6 +471,20 @@ const disabled = (k: string) =>
           {{ index.get(selected.id)?.account.plan_type }} · {{ selected.groups.join(' / ') || '未分组' }} ·
           {{ health(selected) }}
         </p>
+        <div class="op-row">
+          <span
+            >订阅到期
+            {{
+              selected.expires
+                ? new Date(selected.expires + 28800000).toISOString().slice(0, 16).replace('T', ' ')
+                : '未知'
+            }}</span
+          >
+          <button class="op-link" :disabled="!!selected.reason || stale || running || updating" @click="readExpiry">
+            查询到期日
+          </button>
+        </div>
+        <small>仅按需查询此账号的宿主详情，保存到期日期。续费后请重新查询。</small>
         <div v-for="k in [0, 1]" :key="k" class="op-row">
           <b>{{ k ? '周限' : '5h' }} 剩余 {{ percent(k ? selected.raw[1] : five(selected)) }}</b
           ><small>{{ clock(selected.reset[k]) }} · {{ until(selected.reset[k]) }}</small>

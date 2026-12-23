@@ -38,12 +38,18 @@ pub fn endpoint(views: &Value, page: &str) -> Result<String, PluginFault> {
         target["revision"].as_u64().ok_or_else(bad)?
     ))
 }
+#[derive(Default, Serialize, Deserialize)]
+pub struct Metrics {
+    cpu: Option<f64>,
+    rss: Option<u64>,
+}
 pub async fn summary(
     h: &HostClient,
     views: &Value,
     page: &str,
-) -> Result<BTreeMap<String, Value>, PluginFault> {
+) -> Result<(BTreeMap<String, Value>, Metrics), PluginFault> {
     let base = endpoint(views, page)?;
+    let mut metrics = Metrics::default();
     let mut map = BTreeMap::new();
     let mut count = None;
     loop {
@@ -55,6 +61,9 @@ pub async fn summary(
         {
             return Err(bad());
         }
+        if map.is_empty() {
+            metrics = serde_json::from_value(data["metrics"].clone()).unwrap_or_default();
+        }
         let items = data["items"].as_array().ok_or_else(bad)?;
         for item in items {
             let id = item["id"].as_str().ok_or_else(bad)?;
@@ -63,14 +72,14 @@ pub async fn summary(
             }
         }
         if map.len() == total {
-            return Ok(map);
+            return Ok((map, metrics));
         }
         if items.is_empty() || map.len() > total {
             return Err(bad());
         }
     }
 }
-fn timestamp(v: &Value) -> Option<i64> {
+pub(super) fn timestamp(v: &Value) -> Option<i64> {
     Some(
         chrono::DateTime::parse_from_rfc3339(v.as_str()?)
             .ok()?
@@ -99,6 +108,7 @@ pub fn read(a: &Value, at: i64) -> Row {
         reason: exclusion(a).map(str::to_owned),
         raw,
         reset,
+        expires: timestamp(&a["subscription"]["expiresAt"]),
         observed: timestamp(&q["refreshedAt"]),
         groups: a["groups"]
             .as_array()

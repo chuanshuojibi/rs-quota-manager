@@ -12,6 +12,7 @@ type Job = {
   at?: number
 }
 export type AccountOps = {
+  expires?: number|null
   id: string
   reason: string | null
   status: string
@@ -23,7 +24,7 @@ export type AccountOps = {
   reset: Pair
   cards: number | null
 }
-export type Entry = { id: string; at: number; label: string }
+export type Entry = { ref?:string; id: string; at: number; label: string }
 export type Point = { at: number; balance: number[]; recovered?: number[]; unmet?: number[]; used?: number[]; coverage?: number }
 export type Config = {
   enabled: boolean
@@ -35,6 +36,11 @@ export type Config = {
 }
 export type Settings = { configured: boolean; value: Config; version: number | null }
 export type Report = {
+  insights?: {
+    ms?:number
+    resources:({cpu:number|null;rss:number|null}|null)[]
+    windows:{hours:number;used:Pair|null;duration:number;mae:Pair|null;samples:number}[]
+  }
   at: number
   failedAt?: number
   ok: number[]

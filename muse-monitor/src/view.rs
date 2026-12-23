@@ -114,9 +114,16 @@ pub fn render(v: &Value, path: &str) -> String {
             .take(if path == "/" { 1 } else { 30 })
         {
             html.push_str(&format!("<section><h2>{}</h2>采样 {} / 288 次 · 有效订阅 {} → {} · 可用 {} → {}<p>授权告警 {} · 质量告警 {} · 恢复 {} · 待处理 {}</p>",time(&r["at"]),val(&r["count"]),val(&r["start"]["eligible"]),val(&r["end"]["eligible"]),val(&r["start"]["ready"]),val(&r["end"]["ready"]),val(&r["authorization"]),val(&r["quality"]),val(&r["recovered"]),val(&r["pending"])));
+            if r["usedChangePct"].is_null() {
+                html.push_str("<small>暂无前日对比 · 需要连续两天每天至少 260 次采样</small>");
+            }
             for (k, name) in ["5h", "周限"].iter().enumerate() {
+                let change = r["usedChangePct"][k]
+                    .as_f64()
+                    .map(|v| format!(" · 较前日 {v:+.1}%"))
+                    .unwrap_or_default();
                 html.push_str(&format!(
-                    "<p>{name} 消耗 {} · 最低 {} ({}) · 期末 {} · 预计最低 {}</p>",
+                    "<p>{name} 消耗 {}{change} · 最低 {} ({}) · 期末 {} · 预计最低 {}</p>",
                     val(&r["used"][k]),
                     val(&r["min"][k][0]),
                     time(&r["min"][k][1]),

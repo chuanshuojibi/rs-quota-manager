@@ -2,6 +2,7 @@
 use super::*;
 use gateway_plugin_sdk::{call::management::ManagementRequest, client::TypedCall};
 use std::sync::{Arc, Mutex};
+const EXPIRIES: &str = "ops/ops/subscription-dates";
 const PAGE_SIZE: usize = 100;
 
 // One SDK process serves one instance. Keep only one in-progress read, and
@@ -35,7 +36,14 @@ async fn page_rows(
             return Ok(rows);
         }
     }
-    let rows = Arc::new(store::current(h, s).await?);
+    let mut rows = store::current(h, s).await?;
+    let (dates, _) = load::<BTreeMap<String, i64>>(h, EXPIRIES).await?;
+    for row in &mut rows {
+        if let Some(at) = dates.get(&row.id) {
+            row.expires = Some(*at);
+        }
+    }
+    let rows = Arc::new(rows);
     if rows.len() > end && rows.len() <= 2000 {
         *PAGES.lock().unwrap() = Some(Pages {
             revision,
@@ -84,6 +92,39 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
         let version = save(h, CFG, &cfg, ver).await?;
         return Ok(json!({"value":cfg,"version":version,"configured":s.configured}));
     }
+    if path == "api/ops/expiry" && call.request.method == "POST" {
+        let body: Value = serde_json::from_slice(&call.payload).map_err(|_| bad())?;
+        let id = body["accountId"]
+            .as_str()
+            .filter(|v| !v.is_empty() && v.len() <= 128)
+            .ok_or_else(bad)?;
+        let rows = store::current(h, &s).await?;
+        if now() - s.snap.at > 3 * STEP || !rows.iter().any(|r| r.id == id && r.reason.is_none()) {
+            return Err(bad());
+        }
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("accountId", id)
+            .finish();
+        let response = admin(
+            h,
+            "GET",
+            &format!("/api/admin/accounts/personal-info?{query}"),
+            None,
+        )
+        .await?;
+        let expires = source::timestamp(&response["subscription"]["expiresAt"])
+            .ok_or_else(|| fault("宿主未返回订阅到期日，保留原记录"))?;
+        let (mut dates, ver) = load::<BTreeMap<String, i64>>(h, EXPIRIES).await?;
+        let ids: std::collections::BTreeSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
+        dates.retain(|k, _| ids.contains(k.as_str()));
+        dates.insert(id.to_string(), expires);
+        if serde_json::to_vec(&dates).map_err(|_| bad())?.len() > 250000 {
+            return Err(fault("到期记录已达到存储上限"));
+        }
+        save(h, EXPIRIES, &dates, ver).await?;
+        clear_pages();
+        return Ok(json!({"expires":expires}));
+    }
     if path == "api/ops/action" && call.request.method == "POST" {
         let a: Action = serde_json::from_slice(&call.payload).map_err(|_| bad())?;
         return action(h, &s, a).await;
@@ -101,11 +142,42 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
     }
     match path {
         "api/ops/overview" => Ok(
-            json!({"version":1,"failedAt":s.failed_at,"at":at,"summary":s.snap.summary,"alerts":s.snap.alerts,"ok":s.ok,"errors":s.errors,"compact":s.compact,"synced":s.synced,"retry":s.retry,"attempt":s.attempt}),
+            json!({"version":1,"failedAt":s.failed_at,"at":at,"summary":s.snap.summary,"alerts":s.snap.alerts,"ok":s.ok,"errors":s.errors,"compact":s.compact,"insights":s.insights,"synced":s.synced,"retry":s.retry,"attempt":s.attempt}),
         ),
         "api/ops/forecast" => Ok(
             json!({"at":at,"forecast":s.forecast,"history":store::samples(h,at,1).await?.into_iter().filter(|p|p.at>=at-DAY && p.at<=at && p.coverage>0.).collect::<Vec<_>>()}),
         ),
+        "api/ops/daily" => {
+            let start = params
+                .get("start")
+                .and_then(|s| s.parse::<i64>().ok())
+                .ok_or_else(bad)?;
+            let count = params
+                .get("count")
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|v| (1..=31).contains(v))
+                .ok_or_else(bad)?;
+            let today = day(now());
+            if !(today - 210..=today).contains(&start) {
+                return Err(bad());
+            }
+            let mut items = Vec::new();
+            for d in start.max(today - 179)..(start + count).min(today + 1) {
+                let (v, _) = load::<Value>(h, &format!("ops/ops/daily/{}", d % 180)).await?;
+                if v["day"] != d {
+                    continue;
+                }
+                let Some(samples) = v["samples"].as_u64().filter(|v| *v > 0) else {
+                    continue;
+                };
+                let Ok(usage) = serde_json::from_value::<[f64; 2]>(v["usage"].clone()) else {
+                    continue;
+                };
+                let valid = v["observations"].as_u64().map_or(samples > 1, |n| n > 0);
+                items.push(json!({"day":d,"samples":samples,"usage":valid.then_some(usage),"at":v["at"].as_i64()}));
+            }
+            Ok(json!({"items":items}))
+        }
         "api/ops/events" => {
             let d = day(now()) - offset.min(89) as i64;
             Ok(
@@ -197,7 +269,7 @@ async fn action(h: &HostClient, s: &State, a: Action) -> Result<Value, PluginFau
         }
         let views = admin(h, "GET", source::VIEWS, None).await?;
         let base = source::endpoint(&views, name)?;
-        let latest = source::summary(h, &views, name).await?;
+        let (latest, _) = source::summary(h, &views, name).await?;
         if latest.get(id).is_some_and(|x| x["busy"] == true) {
             return Err(fault("目标插件已有任务"));
         }

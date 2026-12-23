@@ -17,6 +17,8 @@ pub struct Row {
     pub quality: Value,
     pub cards: Option<u64>,
     pub groups: Vec<String>,
+    #[serde(default)]
+    pub expires: Option<i64>,
     pub observed: Option<i64>,
     pub usage: [f64; 2],
     pub weights: [f64; 2],
@@ -62,6 +64,10 @@ pub struct Point {
     pub used: [f64; 2],
     pub coverage: f64,
     pub elapsed: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<[f64; 2]>,
 }
 #[derive(Default, Clone, Serialize, Deserialize, Debug)]
 pub struct Projection {
@@ -227,4 +233,34 @@ pub fn predict(rows: &[Row], samples: &[Point], cfg: &Settings) -> Forecast {
         });
     }
     f
+}
+
+// Compare the forecast saved one hour earlier with the closest observed
+// adjusted balance. A missing sample must not become a zero error.
+pub fn statistics(points: &[Point], at: i64) -> [Value; 4] {
+    [1,6,24,168].map(|hours|{
+        let start=at-hours*H;
+        let mut used=[0.;2];
+        let mut elapsed=0;
+        let mut errors=[0.;2];
+        let mut n=0;
+        for p in points.iter().filter(|p|p.at>start && p.at<=at) {
+            if p.coverage>0. && p.elapsed>0 {
+                elapsed+=p.elapsed.min(p.at-start);
+                for (v,u) in used.iter_mut().zip(p.used){*v+=u}
+            }
+            let Some(actual)=p.actual else {continue};
+            let target=p.at-H;
+            let i=points.partition_point(|x|x.at<target);
+            let predicted=points[i.saturating_sub(1)..(i+1).min(points.len())].iter()
+                .min_by_key(|x|x.at.abs_diff(target))
+                .filter(|x|x.at.abs_diff(target)<=STEP as u64/2)
+                .and_then(|x|x.predicted);
+            if let Some(v)=predicted{
+                n+=1;
+                for k in 0..2{errors[k]+=(actual[k]-v[k]).abs();}
+            }
+        }
+        json!({"hours":hours,"used":(elapsed>0).then_some(used),"duration":elapsed,"samples":n,"mae":(n>0).then(||errors.map(|v|v/n as f64))})
+    })
 }
