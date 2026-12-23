@@ -208,6 +208,10 @@ fn insert(db: &mut Connection, mut s: Snapshot, t: i64) -> rusqlite::Result<Code
         "INSERT INTO samples VALUES (?,?)",
         params![s.at, serde_json::to_string(&s).unwrap()],
     )?;
+    // Ingest accepts up to 24h of delay, so only yesterday can already be published.
+    if report::day(s.at) < report::day(t - 9 * 3600000) {
+        tx.execute("DELETE FROM reports WHERE day=?", [report::day(s.at)])?;
+    }
     tx.commit()?;
     Ok(Code::NO_CONTENT)
 }
@@ -231,8 +235,15 @@ async fn page(State(a): State<App>, h: HeaderMap, uri: axum::http::Uri) -> Respo
             Redirect::to("/login").into_response()
         };
     }
-    let db = a.db.lock().unwrap();
-    match report::feed(&db, now()) {
+    let result = {
+        let db = a.db.lock().unwrap();
+        if api {
+            report::feed(&db, now())
+        } else {
+            report::page_data(&db, now(), uri.path())
+        }
+    };
+    match result {
         Ok(feed) => {
             if api {
                 Json(feed).into_response()
