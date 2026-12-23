@@ -1,3 +1,4 @@
+import { readCapacity } from './capacity'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import { firstExpiry, canReset, isAutomaticEligible, isFree, isLimited, planKey, planLabel, selectable, status, week } from './format'
@@ -51,6 +52,20 @@ export function useQuotaManager() {
   const filteredActive = computed(() => !!search.value || filter.value !== 'all' || membership.value !== 'all')
   let mutation = 0, stopped = false, poll: ReturnType<typeof setInterval> | undefined
 
+  const capacity = ref<Awaited<ReturnType<typeof readCapacity>> | null>(null)
+  const capacityFailed = ref(false)
+  let revision = 0
+  async function updateCapacity() {
+    const current = ++revision
+    const obsolete = () => stopped || current !== revision
+    try {
+      const snapshot = await readCapacity(obsolete)
+      if (!obsolete()) { capacity.value = snapshot; capacityFailed.value = false }
+    } catch {
+      if (!obsolete()) { capacity.value = null; capacityFailed.value = true }
+    }
+  }
+
   function acceptSettings(result: SettingsResult, reset = false) {
     const preserveDraft = dirty.value && !reset
     settings.value = result
@@ -73,6 +88,7 @@ export function useQuotaManager() {
     if (loading.value || refreshing.value || blocked.value || showCards.value) return
     if (silent) refreshing.value = true
     else { loading.value = true; error.value = '' }
+    void updateCapacity()
     const started = mutation
     try {
       const found: Row[] = [], excluded: Row[] = [], cursors = new Set<string>()
@@ -110,7 +126,7 @@ export function useQuotaManager() {
       if (report) error.value = message(cause)
       else failures.value.push(`${row.account.name}：${message(cause)}`)
       return false
-    } finally { busy.value = '' }
+    } finally { busy.value = ''; if (report) void updateCapacity() }
   }
   async function refreshAll() {
     if (blocked.value) return
@@ -125,7 +141,7 @@ export function useQuotaManager() {
         if (bulkDone.value < targets.length) await new Promise(resolve => setTimeout(resolve, 1000))
       }
       notice.value = `已更新 ${bulkDone.value}/${bulkTotal.value} 个账号${failures.value.length ? `，失败 ${failures.value.length} 个` : ''}`
-    } finally { bulk.value = false }
+    } finally { bulk.value = false; void updateCapacity() }
   }
   async function toggleAutomatic(enabled: boolean) {
     if (blocked.value) return
@@ -195,7 +211,7 @@ export function useQuotaManager() {
           if (cursor) seen.add(cursor)
         } while (cursor)
       } catch { notice.value = '请重新加载账号记录，确认原操作结果' }
-    } finally { consuming.value = false; confirmed.value = false }
+    } finally { consuming.value = false; confirmed.value = false; void updateCapacity() }
   }
   watch(cardOptions, options => { if (selectedCard.value && !options.some(card => card.id === selectedCard.value)) { selectedCard.value = options[0]?.id ?? ''; confirmed.value = false } })
   watch([search, filter, membership, order, pageSize], () => { page.value = 1 })
@@ -207,7 +223,7 @@ export function useQuotaManager() {
     poll = setInterval(syncVisible, 30000)
   })
   onUnmounted(() => { stopped = true; stopBulk.value = true; document.removeEventListener('visibilitychange', syncVisible); clearInterval(poll) })
-  return { rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
+  return { capacity, capacityFailed, rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
     showCards, selectedCard, confirmed, consuming, bulk, stopBulk, bulkDone, bulkTotal, failures, selected, blocked, known, totalCards, limited, pending, automaticCount,
     planOptions, filtered, visible, cardOptions, countOnly, filteredActive, resetDraft, clearFilters, load, refresh, refreshAll, toggleAutomatic, policy, saveSettings, openCards, consume }
 }

@@ -63,6 +63,22 @@ async function callback(meta, payload) {
   }
   if (meta.method === 'host.http.dispatch') {
     const url = new URL(meta.params.uri, 'http://mock.invalid'), id = url.searchParams.get('accountId') || data.accountId
+    if (url.pathname === '/api/admin/accounts') {
+      assert.equal(meta.params.method, 'GET')
+      assert.equal(url.searchParams.get('provider'), 'openai')
+      assert.equal(url.searchParams.get('status'), 'normal')
+      assert.equal(url.searchParams.get('pageSize'), '50')
+      const window = (windowSeconds, usedPercent) => ({ key: 'codex:' + windowSeconds + 's', accountWide: true, windowSeconds, usedPercent })
+      const base = { id: 'test', provider: 'openai', enabled: true, authenticationKind: 'oauth', status: 'normal', planType: 'Team',
+        notes: 'private', quota: { windows: [window(18000, 25), window(604800, 60)] } }
+      const items = [base, { ...base, id: 'missing', quota: { windows: [window(18000, 50)] } },
+        { ...base, id: 'disabled', enabled: false }, { ...base, id: 'free', planType: 'Free' },
+        { ...base, id: 'unknown', planType: null }, { ...base, id: 'error', status: 'error' },
+        { ...base, id: 'external', provider: 'xai' }, { ...base, id: 'key', authenticationKind: 'api_key' }]
+      const handle = 'body_' + ++handleSequence
+      handles.set(handle, Buffer.from(JSON.stringify({ code: 200, data: { items, page: { page: 1, total: items.length } } })))
+      return result(meta.id, { status: 200, version: 'HTTP/1.1', headers: [], body: { kind: 'handle', handle }, response: null, session: false })
+    }
     assert.equal(url.pathname, '/api/admin/accounts/reset-credits')
     let envelope
     if (meta.params.method === 'GET') { cardQueries++; envelope = { code: 200, message: 'ok', data: cards.get(id) }; if (activeMode === 'downgraded') accounts.find(a=>a.account_id===id).plan = 'free'; if (activeMode === 'automation_off') { records.get('settings').value.automatic = false; records.get('settings').version++ } }
@@ -156,8 +172,12 @@ const passed = [], check = label => { passed.push(label); console.log(`PASS ${la
 try {
   await start()
   const registrationReply = await call('management.register', {}, Buffer.alloc(0), 'registration')
-  const registration = JSON.parse(registrationReply.payload.toString()); assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 8)
+  const registration = JSON.parse(registrationReply.payload.toString()); assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 9)
   check('RPC v7 handshake and management registration')
+  assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
+  const summary = await request('api/capacity', undefined, 'page=1')
+  assert.deepEqual(summary.value, { total: 8, more: false, rows: [{ id: 'test', five: 75, week: 40 }, { id: 'missing', five: 50, week: null }] })
+  check('Capacity contains only enabled normal subscriptions and no private fields')
   const page = await request('api/accounts'); assert.equal(page.status, 200); assert.equal(page.value.accounts.length, 2); assert.equal(page.value.nextCursor, 'acct_002'); assert.equal(page.value.accounts[0].account.name, accounts[0].name)
   assert.equal(page.value.accounts[0].account.plan_type, 'team'); assert.equal(page.value.accounts[1].account.enabled, false)
   assert.ok(page.value.accounts.every(row=>!row.state.automatic))

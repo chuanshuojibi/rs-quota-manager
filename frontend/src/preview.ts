@@ -23,6 +23,12 @@ export function installPreview() {
     version: 2, theme,
     async request(input) {
       const data = input.body ? JSON.parse(input.body) : {}
+      if (input.path === 'api/capacity') {
+        const items = new URLSearchParams(location.search).has('empty') ? [] : rows
+          .filter(row => row.account.enabled && !isFree(row) && row.account.provider_id === 'openai' && row.quota!.windows[0]!.used_percent! < 100)
+          .map((row, i) => ({ id: row.account.account_id, five: i === 0 ? null : 100 - i % 80, week: 100 - row.quota!.windows[0]!.used_percent! }))
+        return encode({ rows: items, total: items.length, more: false })
+      }
       if (input.path === 'api/settings') {
         if (input.method === 'POST') { if (data.expectedVersion !== version) return encode({ error: { message: '设置已更新，请重新加载' } }, 409); settings = data.value; version = (version ?? 0) + 1 }
         return encode({ value: settings, version, scan: { checkedAtMs: stamp } })

@@ -28,6 +28,7 @@ pub fn registration() -> ManagementRegistration {
     ManagementRegistration {
         routes: vec![
             route("GET", "api/accounts"),
+            route("GET", "api/capacity"),
             route("GET", "api/settings"),
             route("POST", "api/settings"),
             route("POST", "api/automatic"),
@@ -92,6 +93,9 @@ async fn handle_inner(call: TypedCall<ManagementRequest>) -> Result<Value, Plugi
             let (settings, version) = load::<Settings>(host, "settings").await?;
             let (scan, _) = load::<Scan>(host, "scan").await?;
             return Ok(json!({"value":settings,"version":version,"scan":scan}));
+        }
+        if call.request.path == "api/capacity" {
+            return crate::capacity::page(host, &call.request.query).await;
         }
         if call.request.path == "api/accounts" {
             let (settings, _) = load::<Settings>(host, "settings").await?;

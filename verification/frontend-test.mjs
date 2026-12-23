@@ -21,6 +21,23 @@ try {
   check('Missing host bridge fails without network fallback')
   const calls = []
   const reply = (data, status = 200, contentType = 'application/json') => ({ status, contentType, body: new TextEncoder().encode(JSON.stringify(data)).buffer })
+  const { readCapacity } = await server.ssrLoadModule('/src/capacity.ts')
+  const first = { id: 'a', five: 75, week: 40 }
+  const second = { id: 'b', five: 50, week: 85 }
+  const pages = [[first], [second, { id: 'c', five: null, week: 25 }]]
+  window.codexProxyPlugin = { version: 2, request: async input => {
+    assert.equal(input.path, 'api/capacity')
+    const page = Number(new URLSearchParams(input.query).get('page'))
+    return reply({ rows: pages[page - 1], total: 3, more: page < pages.length })
+  } }
+  assert.deepEqual(await readCapacity(), { eligible: 3, five: { sum: 125, known: 2 }, week: { sum: 150, known: 3 } })
+  pages[1] = [first]
+  await assert.rejects(readCapacity(), /分页异常/)
+  pages[1] = [{ ...second, week: 105 }]
+  await assert.rejects(readCapacity(), /百分比无效/)
+  pages.splice(0, 2, [])
+  assert.equal((await readCapacity()).eligible, 0)
+  check('Independent window totals, missing values, empty list, duplicate pages and invalid percentages')
   let response = reply({ value: { automatic: false, checkIntervalSeconds: 30, cardsRefreshSeconds: 3600, batchSize: 20 }, version: null })
   window.codexProxyPlugin = { version: 2, theme: 'light', request: async input => { calls.push(input); return response } }
   assert.equal((await api.settings()).value.automatic, false)

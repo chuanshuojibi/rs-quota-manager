@@ -1,6 +1,7 @@
 //! 插件协议会话与串行管理、维护入口
 
 mod automation;
+mod capacity;
 mod engine;
 mod host;
 mod management;

@@ -13,6 +13,7 @@ import { ZSelect } from '@codex-proxy/ui/select'
 import { ZRadio } from '@codex-proxy/ui/radio'
 import { ZSwitch } from '@codex-proxy/ui/switch'
 import { ZTable, type TableColumn } from '@codex-proxy/ui/table'
+import CapacitySummary from './CapacitySummary.vue'
 import PlanBadge from './PlanBadge.vue'
 import ExportDialog from './ExportDialog.vue'
 import { ref } from 'vue'
@@ -21,7 +22,7 @@ import { useQuotaManager } from './useQuotaManager'
 import type { Row } from './types'
 
 const {
-  rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
+  capacity, capacityFailed, rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
   showCards, selectedCard, confirmed, consuming, bulk, stopBulk, bulkDone, bulkTotal, failures, selected, blocked, known, totalCards, limited, pending, automaticCount,
   planOptions, filtered, visible, cardOptions, countOnly, filteredActive, resetDraft, clearFilters, load, refresh, refreshAll, toggleAutomatic, policy, saveSettings, openCards, consume,
 } = useQuotaManager()
@@ -55,6 +56,8 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
       <ZCard padding="none" class="metric"><div><span>重置卡库存</span><strong>{{ totalCards }} <em>张</em></strong><small>已查询 {{ known }}/{{ rows.length }} 个账号</small></div><span class="metric-icon tone-green"><TicketCheck :size="20" /></span></ZCard>
       <ZCard padding="none" class="metric"><div><span>结果待确认</span><strong>{{ pending }}</strong><small>自动已开启 {{ automaticCount }} 个账号</small></div><span class="metric-icon tone-orange"><AlertTriangle :size="20" /></span></ZCard>
     </div>
+
+    <CapacitySummary :data="capacity" :failed="capacityFailed" />
 
     <div class="work-area">
       <div class="toolbar">
