@@ -28,9 +28,13 @@ try {
   window.codexProxyPlugin = { version: 2, request: async input => {
     assert.equal(input.path, 'api/capacity')
     const page = Number(new URLSearchParams(input.query).get('page'))
-    return reply({ rows: pages[page - 1], total: 3, more: page < pages.length })
+    return reply({ rows: pages[page - 1], total: pages.flat().length, more: page < pages.length })
   } }
-  assert.deepEqual(await readCapacity(), { eligible: 3, five: { sum: 125, known: 2 }, week: { sum: 150, known: 3 } })
+  assert.deepEqual(await readCapacity(), { eligible: 3, excluded: 0, details: [{ id: 'c', reason: '5 小时缺少有效快照' }], five: { sum: 125, known: 2 }, week: { sum: 150, known: 3 } })
+  pages[1] = [{ id: 'b', five: 0, week: 80 }, { id: 'c', five: 90, week: 0 }, { id: 'd', excluded: 'disabled' }]
+  assert.deepEqual(await readCapacity(), { eligible: 3, excluded: 1, details: [{ id: 'd', reason: '已停用' }],
+    five: { sum: 165, known: 3 }, week: { sum: 120, known: 3 } })
+  check('Exhausted windows count as zero without removing the other balance')
   pages[1] = [first]
   await assert.rejects(readCapacity(), /分页异常/)
   pages[1] = [{ ...second, week: 105 }]

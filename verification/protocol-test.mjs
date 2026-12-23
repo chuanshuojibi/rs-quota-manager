@@ -65,8 +65,8 @@ async function callback(meta, payload) {
     const url = new URL(meta.params.uri, 'http://mock.invalid'), id = url.searchParams.get('accountId') || data.accountId
     if (url.pathname === '/api/admin/accounts') {
       assert.equal(meta.params.method, 'GET')
-      assert.equal(url.searchParams.get('provider'), 'openai')
-      assert.equal(url.searchParams.get('status'), 'normal')
+      assert.equal(url.searchParams.has('provider'), false)
+      assert.equal(url.searchParams.has('status'), false)
       assert.equal(url.searchParams.get('pageSize'), '50')
       const window = (windowSeconds, usedPercent) => ({ key: 'codex:' + windowSeconds + 's', accountWide: true, windowSeconds, usedPercent })
       const base = { id: 'test', provider: 'openai', enabled: true, authenticationKind: 'oauth', status: 'normal', planType: 'Team',
@@ -74,7 +74,11 @@ async function callback(meta, payload) {
       const items = [base, { ...base, id: 'missing', quota: { windows: [window(18000, 50)] } },
         { ...base, id: 'disabled', enabled: false }, { ...base, id: 'free', planType: 'Free' },
         { ...base, id: 'unknown', planType: null }, { ...base, id: 'error', status: 'error' },
-        { ...base, id: 'external', provider: 'xai' }, { ...base, id: 'key', authenticationKind: 'api_key' }]
+        { ...base, id: 'external', provider: 'xai' }, { ...base, id: 'key', authenticationKind: 'api_key' },
+        { ...base, id: 'expired', status: 'error', errorReason: 'credential_expired' },
+        { ...base, id: 'limited', status: 'rate_limited', quota: { windows: [window(18000, 100), window(604800, 20)] } },
+        { ...base, id: 'exhausted', status: 'quota_exhausted', quota: { windows: [window(18000, 10), window(604800, 100)] } },
+        { ...base, id: 'paused', status: 'quota_paused' }]
       const handle = 'body_' + ++handleSequence
       handles.set(handle, Buffer.from(JSON.stringify({ code: 200, data: { items, page: { page: 1, total: items.length } } })))
       return result(meta.id, { status: 200, version: 'HTTP/1.1', headers: [], body: { kind: 'handle', handle }, response: null, session: false })
@@ -176,8 +180,15 @@ try {
   check('RPC v7 handshake and management registration')
   assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
   const summary = await request('api/capacity', undefined, 'page=1')
-  assert.deepEqual(summary.value, { total: 8, more: false, rows: [{ id: 'test', five: 75, week: 40 }, { id: 'missing', five: 50, week: null }] })
-  check('Capacity contains only enabled normal subscriptions and no private fields')
+  assert.deepEqual(summary.value, { total: 12, more: false, rows: [
+    { id: 'test', five: 75, week: 40 }, { id: 'missing', five: 50, week: null },
+    { id: 'disabled', excluded: 'disabled' }, { id: 'unknown', excluded: 'plan' },
+    { id: 'error', excluded: 'error' }, { id: 'external', excluded: 'unsupported' },
+    { id: 'key', excluded: 'unsupported' }, { id: 'expired', excluded: 'authorization' },
+    { id: 'limited', five: 0, week: 80 }, { id: 'exhausted', five: 90, week: 0 },
+    { id: 'paused', five: 75, week: 40 },
+  ] })
+  check('Each quota window counts independently and exclusions expose only an ID and reason')
   const page = await request('api/accounts'); assert.equal(page.status, 200); assert.equal(page.value.accounts.length, 2); assert.equal(page.value.nextCursor, 'acct_002'); assert.equal(page.value.accounts[0].account.name, accounts[0].name)
   assert.equal(page.value.accounts[0].account.plan_type, 'team'); assert.equal(page.value.accounts[1].account.enabled, false)
   assert.ok(page.value.accounts.every(row=>!row.state.automatic))

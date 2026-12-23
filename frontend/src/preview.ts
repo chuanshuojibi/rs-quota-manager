@@ -25,8 +25,13 @@ export function installPreview() {
       const data = input.body ? JSON.parse(input.body) : {}
       if (input.path === 'api/capacity') {
         const items = new URLSearchParams(location.search).has('empty') ? [] : rows
-          .filter(row => row.account.enabled && !isFree(row) && row.account.provider_id === 'openai' && row.quota!.windows[0]!.used_percent! < 100)
-          .map((row, i) => ({ id: row.account.account_id, five: i === 0 ? null : 100 - i % 80, week: 100 - row.quota!.windows[0]!.used_percent! }))
+          .filter(row => !isFree(row))
+          .map((row, i) => {
+            const id = row.account.account_id
+            if (!row.account.enabled) return { id, excluded: 'disabled' }
+            if (row.account.provider_id !== 'openai') return { id, excluded: 'unsupported' }
+            return { id, five: i === 0 ? null : i === 1 ? 0 : 100 - i % 80, week: 100 - row.quota!.windows[0]!.used_percent! }
+          })
         return encode({ rows: items, total: items.length, more: false })
       }
       if (input.path === 'api/settings') {

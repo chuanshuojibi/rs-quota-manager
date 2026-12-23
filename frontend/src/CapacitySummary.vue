@@ -2,9 +2,11 @@
 import { computed } from 'vue'
 import { Clock3, CalendarDays } from '@lucide/vue'
 import { ZCard } from '@codex-proxy/ui/card'
+import type { Row } from './types'
 import type { readCapacity } from './capacity'
 
-const props = defineProps<{ data: Awaited<ReturnType<typeof readCapacity>> | null; failed: boolean }>()
+const props = defineProps<{ rows: Row[]; data: Awaited<ReturnType<typeof readCapacity>> | null; failed: boolean }>()
+const names = computed(() => new Map(props.rows.map(({ account: a }) => [a.account_id, a.email || a.name || a.account_id])))
 const windows = computed(() => [
   { label: '5 小时剩余', value: props.data?.five, icon: Clock3, tone: 'tone-blue' },
   { label: '周限剩余', value: props.data?.week, icon: CalendarDays, tone: 'tone-green' },
@@ -15,7 +17,7 @@ const format = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximu
 <template>
   <ZCard padding="none" class="capacity">
     <section aria-label="订阅剩余额度" role="status">
-      <header><strong>订阅剩余额度</strong><span>{{ failed ? '读取失败，请刷新快照' : data ? '正常订阅账号 ' + data.eligible + ' 个' : '正在读取快照…' }}</span></header>
+      <header><strong>订阅剩余额度</strong><span>{{ failed ? '读取失败，请刷新快照' : data ? '参与统计 ' + data.eligible + ' 个 · 排除 ' + data.excluded + ' 个' : '正在读取快照…' }}</span></header>
       <div class="capacity-grid">
         <div v-for="item in windows" :key="item.label" class="capacity-window">
           <span class="metric-icon" :class="item.tone"><component :is="item.icon" :size="18" /></span>
@@ -27,7 +29,16 @@ const format = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximu
           </div>
         </div>
       </div>
-      <footer>按宿主快照分别汇总，剩余 100% 折合 1 个满额账号。不同套餐等权，不受列表筛选影响。</footer>
+      <footer>按非 Free 账号的宿主快照分别计算，单个窗口耗尽记 0，另一个窗口保留余额。不同套餐等权，不受列表筛选影响。</footer>
+      <details v-if="data?.details.length">
+        <summary>查看排除及缺失明细（{{ data.details.length }}）</summary>
+        <ul>
+          <li v-for="item in data.details" :key="item.id">
+            <span :title="item.id">{{ names.get(item.id) || item.id }}</span>
+            <span>{{ item.reason }}</span>
+          </li>
+        </ul>
+      </details>
     </section>
   </ZCard>
 </template>
@@ -46,6 +57,11 @@ header span, footer, .capacity-window { color: var(--z-color-text-secondary); }
 .metric-icon { margin-top: 6px; }
 small { display: block; margin-top: 4px; color: var(--z-color-text-secondary); }
 small.partial { color: var(--z-color-warning-on-container); }
+details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--z-color-primary); }
+ul { max-height: 240px; overflow: auto; padding: 0; margin: 8px 0 0; }
+li { display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; padding: 6px 0; overflow-wrap: anywhere; }
+li span:last-child { color: var(--z-color-text-secondary); }
 footer { font-size: 12px; line-height: 1.6; }
 @media (max-width: 600px) {
   section { padding: 12px; }

@@ -57,7 +57,7 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
       <ZCard padding="none" class="metric"><div><span>结果待确认</span><strong>{{ pending }}</strong><small>自动已开启 {{ automaticCount }} 个账号</small></div><span class="metric-icon tone-orange"><AlertTriangle :size="20" /></span></ZCard>
     </div>
 
-    <CapacitySummary :data="capacity" :failed="capacityFailed" />
+    <CapacitySummary :rows="rows" :data="capacity" :failed="capacityFailed" />
 
     <div class="work-area">
       <div class="toolbar">
