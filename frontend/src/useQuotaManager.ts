@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
-import { canReset, isAutomaticEligible, isFree, isLimited, planKey, planLabel, selectable, status, week } from './format'
+import { firstExpiry, canReset, isAutomaticEligible, isFree, isLimited, planKey, planLabel, selectable, status, week } from './format'
 import type { Row, Settings, SettingsResult } from './types'
 
 type Parameters = Omit<Settings, 'automatic'>
@@ -32,14 +32,17 @@ export function useQuotaManager() {
   })
   const filtered = computed(() => {
     const query = search.value.trim().toLowerCase()
-    return rows.value.filter(row => `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query)
+    const matches = rows.value.filter(row => (!query || `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query))
       && (membership.value === 'all' || planKey(row) === membership.value)
       && (filter.value === 'all' || (filter.value === 'limited' && isLimited(row)) || (filter.value === 'cards' && (row.state.cards?.availableCount ?? 0) > 0)
         || (filter.value === 'pending' && !!row.state.pending) || (filter.value === 'unknown' && !row.state.cards) || (filter.value === 'error' && !!row.state.error)
         || (filter.value === 'disabled' && !row.account.enabled) || (filter.value === 'automatic' && row.state.automatic && settings.value.value.automatic)))
-      .sort((a, b) => order.value === 'used' ? (week(b)?.used_percent ?? -1) - (week(a)?.used_percent ?? -1)
-        : order.value === 'expiry' ? (Date.parse(selectable(a)[0]?.expiresAt || '') || Infinity) - (Date.parse(selectable(b)[0]?.expiresAt || '') || Infinity)
-          : a.account.name.localeCompare(b.account.name))
+    if (order.value === 'name') return matches.sort((a, b) => a.account.name.localeCompare(b.account.name))
+    const now = Date.now()
+    const byExpiry = order.value === 'expiry'
+    return matches.map(row => ({ row, key: byExpiry ? firstExpiry(row, now) : -(week(row)?.used_percent ?? -1) }))
+      .sort((a, b) => a.key === b.key ? 0 : a.key - b.key)
+      .map(item => item.row)
   })
   const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
   const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
@@ -97,6 +100,10 @@ export function useQuotaManager() {
     if (report) { error.value = ''; notice.value = '' }
     try {
       applyRow(row, await api.refresh(row.account.account_id))
+      if (showCards.value && selectedId.value === row.account.account_id) {
+        confirmed.value = false
+        selectedCard.value = selectable(row)[0]?.id ?? ''
+      }
       if (report) notice.value = '额度与卡片已更新'
       return true
     } catch (cause) {
@@ -158,7 +165,12 @@ export function useQuotaManager() {
   }
   async function consume() {
     const row = selected.value
-    if (!row || !confirmed.value || consuming.value) return
+    if (!row || !confirmed.value || blocked.value) return
+    if (!row.state.pending && !countOnly.value && !selectable(row).some(card => card.id === selectedCard.value)) {
+      confirmed.value = false
+      error.value = '所选卡片已过期或不可用，请刷新后重新选择'
+      return
+    }
     mutation++; consuming.value = true; error.value = ''; notice.value = ''
     try {
       applyRow(row, row.state.pending ? await api.retry(row.account.account_id, row.state.pending.requestId) : await api.consume(row.account.account_id, selectedCard.value || null))
@@ -188,8 +200,13 @@ export function useQuotaManager() {
   watch(cardOptions, options => { if (selectedCard.value && !options.some(card => card.id === selectedCard.value)) { selectedCard.value = options[0]?.id ?? ''; confirmed.value = false } })
   watch([search, filter, membership, order, pageSize], () => { page.value = 1 })
   watch(pages, count => { page.value = Math.min(page.value, count) })
-  onMounted(() => { void load(); poll = setInterval(() => { if (!document.hidden) void load(true) }, 30000) })
-  onUnmounted(() => { stopped = true; stopBulk.value = true; clearInterval(poll) })
+  function syncVisible() { if (!document.hidden && !stopped) void load(true) }
+  onMounted(() => {
+    void load()
+    document.addEventListener('visibilitychange', syncVisible)
+    poll = setInterval(syncVisible, 30000)
+  })
+  onUnmounted(() => { stopped = true; stopBulk.value = true; document.removeEventListener('visibilitychange', syncVisible); clearInterval(poll) })
   return { rows, loading, refreshing, busy, error, notice, excludedPending, search, filter, membership, order, page, pageSize, settings, draft, dirty, parametersEditing,
     showCards, selectedCard, confirmed, consuming, bulk, stopBulk, bulkDone, bulkTotal, failures, selected, blocked, known, totalCards, limited, pending, automaticCount,
     planOptions, filtered, visible, cardOptions, countOnly, filteredActive, resetDraft, clearFilters, load, refresh, refreshAll, toggleAutomatic, policy, saveSettings, openCards, consume }

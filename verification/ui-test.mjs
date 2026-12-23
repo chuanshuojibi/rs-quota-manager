@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import { createServer } from '../frontend/node_modules/vite/dist/node/index.js'
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const server = await createServer({
+  root: fileURLToPath(new URL('../frontend', import.meta.url)),
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+})
+const browser = await chromium.launch()
+try {
+  await server.listen()
+  for (const [width, theme] of [[390, 'dark'], [1440, 'light']]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } })
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+    await page.goto(server.resolvedUrls.local[0] + '?theme=' + theme)
+    const count = page.locator('.result-count')
+    await count.getByText(/匹配 [1-9]/).waitFor({ timeout: 15000 })
+    const initial = await count.innerText()
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+    await page.getByLabel('搜索账号', { exact: true }).fill('sample3@example.com')
+    await page.getByText(/匹配 1 个 ·/).waitFor()
+    await page.getByLabel('清除筛选', { exact: true }).click()
+    assert.equal(await count.innerText(), initial)
+    await page.getByLabel('账号排序', { exact: true }).click()
+    await page.getByRole('option', { name: '按卡片到期' }).click()
+    assert.equal(await count.innerText(), initial)
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('PASS', width, theme, initial)
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}

@@ -5,6 +5,7 @@ dist/
 .cache/
 /verification/*
 !/verification/frontend-test.mjs
+!/verification/ui-test.mjs
 !/verification/protocol-test.mjs
 !/verification/UPSTREAM-COMPLIANCE.md
 tools/

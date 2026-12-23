@@ -1,18 +1,18 @@
 # 周限与重置卡
 
-独立 RS 网关插件，插件 ID 为 `personal.quota-manager`，当前源码版本 `0.1.5`，公开版本以 Releases 为准
+独立 RS 网关插件，插件 ID 为 `personal.quota-manager`，源码版本见 `plugin.json`，公开版本以 Releases 为准
 
-基于上游 `v3.26.2` 的公开 SDK，固定提交 `ae5eaa46b447548571e6c46d69bd27d454adb785`，清单和进程协议为 v2，声明 management v1 与 maintenance v1
+公开 SDK 版本由 `backend/Cargo.toml` 固定，清单 v2，RPC v7，management v2，maintenance v1
 
 ## 安装与兼容
 
-- 下载：[安装包与校验文件](https://github.com/Lemon-57/rs-quota-manager/releases)
-- 宿主兼容范围：`>=3.26.2, <3.28.0`，已核对 v3.27.1 的账号、额度与卡片接口契约，实际安装验证范围见对应发行说明。
+- 下载：[安装包与校验文件](https://github.com/chuanshuojibi/rs-quota-manager/releases)
+- 宿主兼容范围为 `>=3.68.0-rc.0, <3.69.0`，安装前核对对应版本的 plugin.json。
 - 当前制品：Linux x86_64，glibc 2.28 及以上。尚未发布 ARM64、Windows 或 macOS 安装包。
 - 插件 ID：`personal.quota-manager`。为保留既有安装配置和私有状态，继续沿用该身份。
 - 许可证：Apache-2.0，第三方来源见 [LICENSES/NOTICE.md](LICENSES/NOTICE.md)。
 
-在 RS 的“插件管理 → 安装插件 → GitHub”中填写 `Lemon-57/rs-quota-manager`，版本标签留空查询最新稳定版，选择匹配架构的 `.tar.gz` 附件。
+在 RS 的“插件管理 → 安装插件 → GitHub”中填写 `chuanshuojibi/rs-quota-manager`，版本标签留空查询最新稳定版，选择匹配架构的 `.tar.gz` 附件。
 也可从 Release 下载 `.tar.gz` 与 `checksums.txt`，核对 SHA-256 后，通过“上传”安装。不要上传 GitHub 自动生成的 Source code 归档。
 安装时确认来源与插件权限，创建并启用配置，再从侧栏打开“周限与重置卡”。已有安装可通过宿主版本切换更新，保留实例与私有状态。
 
@@ -32,7 +32,7 @@ CSV 包含账号 ID、完整名称和邮箱，若原名称含敏感内容，请�
 
 ## 使用
 
-在网关的插件管理中上传安装 `dist/personal.quota-manager-0.1.5-x86_64-unknown-linux-gnu.tar.gz`，核对旁边的 SHA-256 文件，接受来源并确认配置处于启用状态，再打开“周限与重置卡”页面
+在网关的插件管理中上传安装 `dist/personal.quota-manager-<版本号>-x86_64-unknown-linux-gnu.tar.gz`，核对旁边的 SHA-256 文件，接受来源并确认配置处于启用状态，再打开“周限与重置卡”页面
 
 - 读取 RS 当前账号套餐和启用状态，排除套餐为 Free 的账号，账号列只显示完整邮箱，无邮箱时回退到名称；列表同时显示会员标识、周限、刷新时间、卡张数及到期时间，内部 ID 与账号名称仍参与搜索和导出
 - 按宿主真实 `planType` 判断套餐，名称带 `team+` 的 Free 同样排除，列表、汇总、后台查询和新消费共用该规则
@@ -71,19 +71,21 @@ Rust 使用 1.97.0，前端使用 Node 24 和 pnpm，SDK 与前端依赖由锁�
 ```powershell
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
-cargo +1.97.0 fmt --manifest-path backend/Cargo.toml -- --check
-cargo +1.97.0 clippy --manifest-path backend/Cargo.toml --all-targets --locked -- -D warnings
-cargo +1.97.0 test --manifest-path backend/Cargo.toml --locked
-cargo +1.97.0 build --manifest-path backend/Cargo.toml --locked
+cargo +1.99.1 fmt --manifest-path backend/Cargo.toml -- --check
+cargo +1.99.1 clippy --manifest-path backend/Cargo.toml --all-targets --locked -- -D warnings
+cargo +1.99.1 test --manifest-path backend/Cargo.toml --locked
+cargo +1.99.1 build --manifest-path backend/Cargo.toml --locked
 node verification/protocol-test.mjs
 node verification/frontend-test.mjs
+# 安装 Playwright 和 Chromium 后运行，支持用 PLAYWRIGHT_MODULE 指定模块绝对路径
+node verification/ui-test.mjs
 ```
 
 Windows 本机生成 Linux 制品需要安装 Zig、cargo-zigbuild 和 Rust Linux target，把 Zig 与 cargo-zigbuild 加入 PATH
 
 ```powershell
 rustup target add x86_64-unknown-linux-gnu --toolchain 1.97.0
-cargo +1.97.0 zigbuild --manifest-path backend/Cargo.toml --release --locked --target x86_64-unknown-linux-gnu.2.28
+cargo +1.99.1 zigbuild --manifest-path backend/Cargo.toml --release --locked --target x86_64-unknown-linux-gnu.2.28
 cpr-plugin package --manifest plugin.json --binary backend/target/x86_64-unknown-linux-gnu/release/quota-manager --target x86_64-unknown-linux-gnu --resource-map web=frontend/dist --resource-map legal=LICENSES --output-dir dist
 ```
 

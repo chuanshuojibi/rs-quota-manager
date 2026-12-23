@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-const binary = process.argv[2] || fileURLToPath(new URL('../backend/target/debug/quota-manager.exe', import.meta.url))
+const binary = process.argv[2] || fileURLToPath(new URL(`../backend/target/debug/quota-manager${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url))
 const stamp = Date.now()
 const account = (id, enabled = true, plan = 'team') => ({ account_id: id, provider_id: 'openai', name: `team+${id}+2026/10/28+workspace3`, email: `${id}@example.com`, group_ids: [], enabled, updated_at_ms: stamp, plan })
 const accounts = [account('acct_001'), account('acct_002', false), account('acct_003'), account('acct_004'), account('acct_005'), account('acct_006', true, 'free'), account('acct_007', true, ' Free '), account('acct_008', true, 'plus')]
@@ -20,6 +20,14 @@ let consumeMode = 'reset', child, buffered, pending, ready, sequence = 99, error
 
 function send(meta, payload = Buffer.alloc(0)) {
   if (!(payload instanceof Buffer)) payload = Buffer.from(JSON.stringify(payload))
+  const owner = meta.handshake ?? meta
+  const key = { hello: 'configuration', call: 'params', result: 'result' }[meta.type]
+  if (key) {
+    const segment = Buffer.from(JSON.stringify(owner[key]))
+    delete owner[key]
+    meta.data_bytes = segment.length
+    payload = Buffer.concat([segment, payload])
+  }
   const json = Buffer.from(JSON.stringify(meta)), header = Buffer.alloc(12)
   header.writeUInt32BE(json.length); header.writeBigUInt64BE(BigInt(payload.length), 4)
   child.stdin.write(Buffer.concat([header, json, payload]))
@@ -85,12 +93,36 @@ async function callback(meta, payload) {
   if (meta.method === 'host.http.body_close') return result(meta.id, {})
   throw new Error(`Unhandled callback: ${meta.method}`)
 }
+const suspended = new Map(), callbacks = new Map()
 function parse() {
   while (buffered.length >= 12) {
     const m = buffered.readUInt32BE(), p = Number(buffered.readBigUInt64BE(4)), total = 12 + m + p
     if (buffered.length < total) return
-    const meta = JSON.parse(buffered.subarray(12, 12 + m).toString()), payload = buffered.subarray(12 + m, total); buffered = buffered.subarray(total)
-    if (meta.type === 'ready') ready.resolve()
+    const meta = JSON.parse(buffered.subarray(12, 12 + m).toString())
+    const start = 12 + m + (meta.request_context_bytes ?? 0)
+    const end = start + (meta.data_bytes ?? 0)
+    assert.ok(end <= total)
+    if (end > start) meta[meta.type === 'callback' ? 'params' : 'result'] = JSON.parse(buffered.subarray(start, end))
+    const payload = buffered.subarray(end, total)
+    buffered = buffered.subarray(total)
+    if (meta.type === 'resume') {
+      assert.equal(suspended.get(meta.id), meta.epoch)
+      suspended.delete(meta.id)
+      send({ type: 'resumed', id: meta.id, epoch: meta.epoch })
+      continue
+    }
+    if (meta.type === 'suspend') {
+      assert.ok(pending.has(meta.id) && !suspended.has(meta.id))
+      suspended.set(meta.id, meta.epoch)
+      continue
+    }
+    if (meta.type === 'callback_consumed') {
+      assert.equal(callbacks.get(meta.id), meta.parent_id)
+      callbacks.delete(meta.id)
+      continue
+    }
+    if (meta.type === 'callback') callbacks.set(meta.id, meta.parent_id)
+    if (meta.type === 'ready') { assert.equal(meta.protocol_version, 7); ready.resolve() }
     else if (meta.type === 'callback') callback(meta, payload).catch(e => { ready.reject(e); for (const x of pending.values()) x.reject(e) })
     else if (meta.type === 'result' || meta.type === 'error') {
       const waiter = pending.get(meta.id)
@@ -104,15 +136,15 @@ async function start() {
   child.stdout.on('data', data => { buffered = Buffer.concat([buffered, data]); parse() })
   child.stderr.on('data', data => { errors += data }); child.on('error', e => ready.reject(e))
   child.on('exit', code => { if (code) { const e = new Error(`Plugin exited ${code}: ${errors}`); ready.reject(e); for (const w of pending.values()) w.reject(e) } })
-  send({ type: 'hello', handshake: { protocol_version: 2, artifact_sha256: 'a'.repeat(64), plugin_id: 'personal.quota-manager', instance_id: 'test_instance', generation: 1, incarnation, configuration: {}, contributes: {
-    management: { id: 'personal.quota-manager.management', version: 1, stages: ['management'] }, maintenance: { id: 'personal.quota-manager.maintenance', version: 1, stages: ['maintenance'] },
+  send({ type: 'hello', handshake: { protocol_version: 7, artifact_sha256: 'a'.repeat(64), plugin_id: 'personal.quota-manager', instance_id: 'test_instance', generation: 1, incarnation, configuration: {}, contributes: {
+    management: { id: 'personal.quota-manager.management', version: 2, stages: ['management'] }, maintenance: { id: 'personal.quota-manager.maintenance', version: 1, stages: ['maintenance'] },
   } } })
   await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`Handshake timeout: ${errors}`)), 10000).unref())])
 }
-async function stop() { const exited = new Promise(resolve => child.once('exit', resolve)); send({ type: 'shutdown' }); child.stdin.end(); await exited }
+async function stop() { const exited = new Promise(resolve => child.once('exit', resolve)); send({ type: 'shutdown' }); child.stdin.end(); await exited; assert.equal(suspended.size, 0); assert.equal(callbacks.size, 0) }
 async function call(method, params = {}, payload = Buffer.alloc(0), stage = 'management') {
   const id = sequence += 2, waiter = Promise.withResolvers(); pending.set(id, waiter)
-  send({ type: 'call', id, method, params, context: { call_id: id, instance_id: 'test_instance', generation: 1, incarnation, stage, timeout_ms: 60000, resource_stream: false, resource_scope_id: `scope_${id}` } }, payload)
+  send({ type: 'call', id, method, params, context: { call_id: id, instance_id: 'test_instance', generation: 1, incarnation, stage, timeout_ms: stage === 'registration' ? 5000 : 30000, resource_stream: false, resource_scope_id: `scope_${id}` } }, payload)
   return Promise.race([waiter.promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`Call timeout ${method}: ${errors}`)), 10000).unref())])
 }
 async function request(path, body, query = '') {
@@ -125,7 +157,7 @@ try {
   await start()
   const registrationReply = await call('management.register', {}, Buffer.alloc(0), 'registration')
   const registration = JSON.parse(registrationReply.payload.toString()); assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 8)
-  check('SDK v2 handshake and management registration')
+  check('RPC v7 handshake and management registration')
   const page = await request('api/accounts'); assert.equal(page.status, 200); assert.equal(page.value.accounts.length, 2); assert.equal(page.value.nextCursor, 'acct_002'); assert.equal(page.value.accounts[0].account.name, accounts[0].name)
   assert.equal(page.value.accounts[0].account.plan_type, 'team'); assert.equal(page.value.accounts[1].account.enabled, false)
   assert.ok(page.value.accounts.every(row=>!row.state.automatic))

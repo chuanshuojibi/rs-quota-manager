@@ -14,6 +14,15 @@ export const week = (row: Row) => weeks(row).find(w => w.key.split(':')[0]?.toLo
 export const isLimited = (row: Row) => (week(row)?.used_percent ?? -1) >= 100 && (week(row)?.reset_at_ms ?? 0) > Date.now()
 export const isAutomaticEligible = (row: Row) => canReset(row) && row.account.enabled
 export const available = (card: Card, now = Date.now()) => card.status === 'available' && (!card.expiresAt || new Date(card.expiresAt).getTime() > now)
+export function firstExpiry(row: Row, now: number) {
+  let earliest = Infinity
+  for (const card of row.state.cards?.credits ?? []) {
+    if (card.status !== 'available' || !card.expiresAt) continue
+    const expires = Date.parse(card.expiresAt)
+    if (expires > now && expires < earliest) earliest = expires
+  }
+  return earliest
+}
 export const selectable = (row: Row) => row.state.cards?.credits.filter(c => available(c)).sort((a, b) => (a.expiresAt ? new Date(a.expiresAt).getTime() : Infinity) - (b.expiresAt ? new Date(b.expiresAt).getTime() : Infinity)) ?? []
 export function status(row: Row): string {
   if (row.state.pending) return '结果待确认'

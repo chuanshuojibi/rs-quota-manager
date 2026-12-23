@@ -86,6 +86,7 @@ const statusTone = (row: Row) => row.state.pending || isLimited(row) ? 'warning'
       <details v-if="failures.length" class="failure-list"><summary>{{ failures.length }} 个账号更新失败</summary><p v-for="failure in failures" :key="failure">{{ failure }}</p></details>
       <div v-for="row in excludedPending" :key="row.account.account_id" class="message" role="status"><AlertTriangle :size="16" /><div><b>已排除账号仍有操作待确认</b><span class="sub">{{ row.account.name }}</span></div><ZButton size="small" :disabled="blocked" @click="openCards(row)">确认原操作</ZButton></div>
 
+      <div class="result-count" role="status">{{ loading ? '正在读取账号' : refreshing ? '正在更新快照' : '匹配 ' + filtered.length + ' 个 · 共 ' + rows.length + ' 个账号' }}</div>
       <ZTable :columns="columns" :data="visible" :row-key="rowKey" :loading="loading && !rows.length" :empty-text="loading ? '正在读取账号' : filteredActive ? '没有匹配账号' : '暂无账号'">
         <template #identity="{ row }"><div class="account-cell"><span class="account-avatar" :class="`tone-${avatarTone(row.account.account_id)}`">{{ accountEmail(row).slice(0, 1).toUpperCase() }}</span><span class="account-name" :title="rowTitle(row)">{{ accountEmail(row) }}</span></div></template>
         <template #plan="{ row }"><PlanBadge :plan="row.account.plan_type" /></template>
