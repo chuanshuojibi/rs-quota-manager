@@ -4,6 +4,8 @@ import { ZButton } from '@codex-proxy/ui/button'
 import { ZDialog } from '@codex-proxy/ui/dialog'
 import { ZSwitch } from '@codex-proxy/ui/switch'
 import { Activity, CalendarDays, Clock3, Gauge, RefreshCw, ShieldAlert, Users, ChevronRight } from '@lucide/vue'
+import RecoveryCalendar from './RecoveryCalendar.vue'
+import { recoveries } from './recovery'
 import Trend from './Trend.vue'
 import ForecastCard from './ForecastCard.vue'
 import {
@@ -92,30 +94,7 @@ const metrics = computed(() => [
     tone: 'purple',
   },
 ])
-const calendar = computed(() =>
-  list.value
-    .filter((r) => !r.reason)
-    .flatMap((r) =>
-      r.reset.flatMap((at, k) =>
-        at && at > time.value && at <= time.value + 7 * 86400000
-          ? [{ at, k, id: r.id, gain: r.raw[k] == null ? null : 1 - r.raw[k]! }]
-          : [],
-      ),
-    )
-    .sort((a, b) => a.at - b.at),
-)
-const days = computed(() =>
-  Array.from({ length: 8 }, (_, i) => {
-    const date = clock(time.value + 86400000 * i).slice(0, 5)
-    const items = calendar.value.filter((e) => clock(e.at).startsWith(date))
-    return {
-      date,
-      items,
-      counts: [0, 1].map((k) => items.filter((x) => x.k === k).length),
-      gain: items.filter((x) => x.k === 1).reduce((n, x) => n + (x.gain || 0), 0),
-    }
-  }),
-)
+const calendar = computed(() => recoveries(list.value, time.value))
 const until = (v?: number | null) => countdown(v, time.value)
 const jump = (key: string) => {
   if (['coverage', 'authorization', 'quality'].includes(key)) emit('filter', key)
@@ -346,21 +325,13 @@ const disabled = (k: string) =>
             </button>
           </section>
         </div>
-        <section v-if="tab === '恢复日历'" class="op-panel">
-          <h3>未来 7 天 · 北京时间</h3>
-          <p>仅列出已知窗口，预计增量按当前用量估算。周限耗尽时，5h 恢复不代表账号可用。</p>
-          <details v-for="(d, i) in days" :key="d.date" :open="i === 0">
-            <summary>
-              {{ d.date }}　5h {{ d.counts[0] }} 个　周限 {{ d.counts[1] }} 个　<small
-                >周限预计增加 {{ num(d.gain) }}</small
-              >
-            </summary>
-            <button v-for="e in d.items" :key="e.id + e.k" class="op-row" @click="selectedOps = e.id">
-              <span>{{ clock(e.at).slice(-5) }}　{{ e.k ? '周限' : '5h' }} +{{ num(e.gain) }}</span
-              ><small>{{ name(e.id) }} ›</small>
-            </button>
-          </details>
-        </section>
+        <RecoveryCalendar
+          v-if="tab === '恢复日历'"
+          :events="calendar"
+          :now="time"
+          :name="name"
+          @open="selectedOps = $event"
+        />
         <section v-if="tab === '异常中心'" class="op-panel">
           <div class="op-line">
             <h3>账号事件</h3>

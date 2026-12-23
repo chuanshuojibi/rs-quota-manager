@@ -11,6 +11,30 @@ try {
   const { parsePage, parseSettings, parseUpdate } = await server.ssrLoadModule('/src/api/schemas/quota.ts')
   const { csv, isFree, firstExpiry } = await server.ssrLoadModule('/src/format.ts')
   const now = Date.parse('2026-01-01T00:00:00Z')
+  const { recoveries, calendarDays, heatLevel, DAY } = await server.ssrLoadModule('/src/recovery.ts')
+  const start = Date.parse('2026-12-31T15:59:00Z')
+  const rows = [
+    {id:'a',raw:[0.5,0],reset:[start+1000,start+7*DAY]},
+    {id:'b',raw:[0,0],reset:[start+60000,start+60000]},
+    {id:'c',raw:[0,1],reset:[start,start+7*DAY+1]},
+    {id:'d',reason:'disabled',raw:[0,0],reset:[start+1,start+2]},
+  ]
+  const ev = recoveries(rows,start)
+  assert.equal(ev.length,4)
+  const days = calendarDays(ev,start).filter(d=>d.enabled)
+  assert.equal(days.length,8)
+  assert.equal(days[0].weekday,3)
+  assert.equal(days[0].gains[0].value,0)
+  assert.deepEqual([days[1].year,days[1].month,days[1].day],[2027,1,1])
+  assert.equal(days[1].gains[0].value,1)
+  assert.equal(days[7].gains[1].value,1)
+  assert.equal(calendarDays([],start+60000).find(d=>d.today).day,1)
+  check('Beijing calendar crosses midnight and year, respects 168h and weekly gating')
+  assert.equal(heatLevel(null,0),0)
+  assert.equal(heatLevel(0,1),0)
+  assert.equal(heatLevel(6.55,6.55),1)
+  assert.ok(heatLevel(5.48,6.55)<heatLevel(5.95,6.55))
+  check('Heat intensity distinguishes close amounts and handles missing data')
   const { describe, smooth } = await server.ssrLoadModule('/src/forecast.ts')
   const samples = [4, 0, 0, 3, 0].map((v, i) => ({
     at: now + i * 900000, balance: [v, 3], unmet: [[0, 1, 2, 2, 2.5][i], 0],
