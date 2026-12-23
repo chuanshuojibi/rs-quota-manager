@@ -19,6 +19,32 @@ pub fn key(id: &str) -> String {
     format!("account/{id}")
 }
 
+const AUTO_REFRESH_ERR: &str = "过期额度自动刷新失败，保留上次快照";
+const QUOTA_COOLDOWN_OK_MS: i64 = 600_000;
+const QUOTA_COOLDOWN_FAIL_MS: i64 = 1_800_000;
+
+fn quota_refresh_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, (i64, i64)>> {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    static LAST: OnceLock<Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+fn quota_refresh_due(id: &str, now: i64) -> bool {
+    let map = quota_refresh_map().lock().unwrap();
+    map.get(id).is_none_or(|(t, cd)| now - *t >= *cd)
+}
+
+fn note_quota_refresh(id: &str, now: i64, cooldown_ms: i64) {
+    let mut map = quota_refresh_map().lock().unwrap();
+    if map.len() > 2000 {
+        map.retain(|_, (t, cd)| now - *t < *cd);
+    }
+    map.insert(id.to_owned(), (now, cooldown_ms));
+}
+
 pub async fn accounts_page(
     host: &HostClient,
     provider: Option<&str>,
@@ -269,6 +295,9 @@ pub async fn reconcile(host: &HostClient, budget_ms: u64) -> Result<(), PluginFa
     .await?;
     let started = now();
     let mut network_used = false;
+    let mut quota_candidate: Option<(String, AccountState, Option<u64>)> = None;
+    let mut card_candidate: Option<(String, AccountState, Option<u64>)> = None;
+    static PREFER_QUOTA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     for account in &page.accounts {
         if now() - started > budget_ms.saturating_sub(18000) as i64 {
             break;
@@ -313,17 +342,76 @@ pub async fn reconcile(host: &HostClient, budget_ms: u64) -> Result<(), PluginFa
                 save(host, &key(&account.account_id), &current, current_version).await?;
             }
         } else {
-            if !network_used
+            let ts = now();
+            let wants_quota = !network_used
+                && quota_candidate.is_none()
+                && account.enabled
+                && account.credential_state == "ready"
+                && state.pending.is_none()
+                && quota_window_expired(&quota, ts)
+                && quota_refresh_due(&account.account_id, ts);
+            let wants_cards = !network_used
+                && card_candidate.is_none()
                 && cards_due
                 && account_weekly(&quota).is_some()
-                && state.pending.is_none()
-            {
-                network_used = true;
-                // 每批最多一个账号访问上游，停用账号也可只读查询，不改变其状态
-                let _ = refresh_cards(host, &account.account_id, &mut state).await;
+                && state.pending.is_none();
+            if wants_quota {
+                quota_candidate = Some((account.account_id.clone(), state, version));
+            } else if wants_cards {
+                card_candidate = Some((account.account_id.clone(), state, version));
+            } else {
+                save(host, &key(&account.account_id), &state, version).await?;
             }
-            save(host, &key(&account.account_id), &state, version).await?;
         }
+    }
+    if !network_used && now() - started <= budget_ms.saturating_sub(18000) as i64 {
+        let prefer_quota = PREFER_QUOTA.load(std::sync::atomic::Ordering::Relaxed);
+        let run_quota =
+            quota_candidate.is_some() && (prefer_quota || card_candidate.is_none());
+        if run_quota {
+            PREFER_QUOTA.store(false, std::sync::atomic::Ordering::Relaxed);
+            if let Some((id, mut state, version)) = quota_candidate.take() {
+                let ts = now();
+                // 自动拉取已过期窗口的真实额度；失败或仍返回过期窗口时退避 30 分钟并保留可见错误
+                match host
+                    .refresh_account_quota(QuotaFactsQuery {
+                        account_id: id.clone(),
+                    })
+                    .await
+                {
+                    Ok(refreshed) => {
+                        state.note_recovery(&refreshed);
+                        if state.error.as_deref() == Some(AUTO_REFRESH_ERR) {
+                            state.error = None;
+                        }
+                        let cd = if quota_window_expired(&refreshed, now()) {
+                            QUOTA_COOLDOWN_FAIL_MS
+                        } else {
+                            QUOTA_COOLDOWN_OK_MS
+                        };
+                        note_quota_refresh(&id, ts, cd);
+                    }
+                    Err(_) => {
+                        note_quota_refresh(&id, ts, QUOTA_COOLDOWN_FAIL_MS);
+                        if state.error.is_none() {
+                            state.error = Some(AUTO_REFRESH_ERR.into());
+                        }
+                    }
+                }
+                save(host, &key(&id), &state, version).await?;
+            }
+        } else if let Some((id, mut state, version)) = card_candidate.take() {
+            PREFER_QUOTA.store(true, std::sync::atomic::Ordering::Relaxed);
+            // 每批最多一个账号访问上游，停用账号也可只读查询，不改变其状态
+            let _ = refresh_cards(host, &id, &mut state).await;
+            save(host, &key(&id), &state, version).await?;
+        }
+    }
+    if let Some((id, state, version)) = quota_candidate {
+        save(host, &key(&id), &state, version).await?;
+    }
+    if let Some((id, state, version)) = card_candidate {
+        save(host, &key(&id), &state, version).await?;
     }
     if page.accounts.is_empty()
         || (page.next_cursor.is_none()

@@ -20,6 +20,8 @@ import {
   num,
   percent,
   five,
+  overlay,
+  matchesOps,
   get,
   post,
   labels,
@@ -40,7 +42,7 @@ const s = computed(() => report.value?.summary)
 const forecast = computed(() => trend.value?.forecast)
 const index = computed(() => new Map(props.rows.map((r) => [r.account.account_id, r])))
 const name = (id: string) => index.value.get(id)?.account.email || index.value.get(id)?.account.name || id
-const selected = computed(() => byId.value.get(selectedOps.value))
+const selected = computed(() => overlay(index.value.get(selectedOps.value), byId.value.get(selectedOps.value), time.value))
 const day = ref(0),
   logs = ref<Entry[]>([]),
   history = ref<Entry[]>([]),
@@ -85,13 +87,7 @@ const metrics = computed(() => [
   {
     key: 'issues',
     title: '异常待查',
-    value: list.value.filter(
-      (r) =>
-        r.reason === 'authorization' ||
-        r.reason === 'error' ||
-        r.quality?.verdict === 'degraded' ||
-        (!r.reason && five(r) == null),
-    ).length,
+    value: list.value.filter((r) => matchesOps('issues', overlay(index.value.get(r.id), r, time.value), time.value)).length,
     desc: '含缺失及异常账号',
     icon: ShieldAlert,
     tone: 'purple',

@@ -1,6 +1,6 @@
 //! 按宿主实例路由采集摘要与账户快照
 use super::*;
-use crate::capacity::{exclusion, remaining};
+use crate::capacity::{exclusion, expired, remaining};
 use std::collections::BTreeSet;
 pub const VIEWS: &str = "/api/admin/plugins/extensions";
 pub fn endpoint(views: &Value, page: &str) -> Result<String, PluginFault> {
@@ -102,12 +102,14 @@ pub fn read(a: &Value, at: i64) -> Row {
         })?;
         timestamp(&w["resetAt"]).filter(|t| *t > at)
     });
+    let expired_five = raw[0].is_none() && raw[1].is_some() && expired(q, 18000, at);
     Row {
         id: a["id"].as_str().unwrap_or_default().to_owned(),
         status: a["status"].as_str().unwrap_or("unknown").to_owned(),
         reason: exclusion(a).map(str::to_owned),
         raw,
         reset,
+        expired_five,
         expires: timestamp(&a["subscription"]["expiresAt"]),
         observed: timestamp(&q["refreshedAt"]),
         groups: a["groups"]

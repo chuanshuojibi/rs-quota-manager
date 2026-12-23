@@ -201,3 +201,38 @@ fn insights_do_not_turn_missing_data_into_zero() {
         Some(1767225600000)
     );
 }
+
+#[test]
+fn expired_five_hour_window_is_distinguished_from_missing() {
+    let at = 1_767_225_600_000_i64; // 2026-01-01T00:00:00Z
+    let account = json!({
+        "id": "acct-1",
+        "status": "normal",
+        "enabled": true,
+        "provider": "openai",
+        "authenticationKind": "oauth",
+        "planType": "plus",
+        "quota": {
+            "windows": [
+                {"accountWide": true, "key": "codex:18000s", "windowSeconds": 18000, "usedPercent": 12.0, "resetAt": "2025-12-31T23:59:59Z"},
+                {"accountWide": true, "key": "codex:604800s", "windowSeconds": 604800, "usedPercent": 32.0, "resetAt": "2026-01-05T00:00:00Z"}
+            ]
+        }
+    });
+    let r = source::read(&account, at);
+    assert_eq!(r.raw, [None, Some(0.68)]);
+    assert_eq!(r.reset, [None, Some(1_767_571_200_000)]);
+    assert!(r.expired_five);
+
+    let mut missing = account.clone();
+    missing["quota"]["windows"].as_array_mut().unwrap().remove(0);
+    assert!(!source::read(&missing, at).expired_five);
+
+    let mut stale = account.clone();
+    stale["quota"]["windows"][0]["stale"] = json!(true);
+    assert!(!source::read(&stale, at).expired_five);
+
+    let mut no_week = account.clone();
+    no_week["quota"]["windows"].as_array_mut().unwrap().remove(1);
+    assert!(!source::read(&no_week, at).expired_five);
+}

@@ -93,26 +93,30 @@ pub fn first_expiring_weekly_card(cards: &Cards, now: i64) -> Option<&Card> {
         .min_by_key(|v| (v.expiry_ms().unwrap_or(i64::MAX), &v.id))
 }
 
-pub fn weekly_windows(quota: &QuotaFacts) -> Vec<&QuotaWindowFacts> {
-    quota
-        .windows
-        .iter()
-        .filter(|v| v.window_seconds == Some(604800))
-        .collect()
-}
-
-pub fn account_weekly(quota: &QuotaFacts) -> Option<&QuotaWindowFacts> {
-    let mut windows = weekly_windows(quota).into_iter().filter(|v| {
-        v.key
-            .split(':')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case("codex"))
+pub fn account_window(quota: &QuotaFacts, seconds: u64) -> Option<&QuotaWindowFacts> {
+    let mut windows = quota.windows.iter().filter(|v| {
+        v.window_seconds == Some(seconds)
+            && v.key
+                .split(':')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("codex"))
     });
     let first = windows.next()?;
     if windows.next().is_some() {
         return None;
     }
     Some(first)
+}
+
+pub fn account_weekly(quota: &QuotaFacts) -> Option<&QuotaWindowFacts> {
+    account_window(quota, 604800)
+}
+
+pub fn quota_window_expired(quota: &QuotaFacts, now: i64) -> bool {
+    [18000, 604800]
+        .into_iter()
+        .filter_map(|s| account_window(quota, s))
+        .any(|w| w.reset_at_ms.is_some_and(|t| t <= now))
 }
 
 pub fn exhausted(quota: &QuotaFacts, now: i64) -> bool {
@@ -287,5 +291,29 @@ mod tests {
         assert!(state.awaiting_recovery);
         state.note_recovery(&quota("codex:604800s", 604800, 0.0, 1001, 99999));
         assert!(!state.awaiting_recovery);
+    }
+
+    #[test]
+    fn detects_expired_codex_quota_windows() {
+        let now = 1_767_225_600_000_i64;
+        assert!(quota_window_expired(
+            &quota("codex:18000s", 18000, 10.0, now, now),
+            now
+        ));
+        assert!(quota_window_expired(
+            &quota("codex:604800s", 604800, 20.0, now, now - 1000),
+            now
+        ));
+        assert!(!quota_window_expired(
+            &quota("codex:18000s", 18000, 10.0, now, now + 1000),
+            now
+        ));
+        assert!(!quota_window_expired(
+            &quota("review:18000s", 18000, 10.0, now, now - 1000),
+            now
+        ));
+        let mut dup = quota("codex:18000s", 18000, 10.0, now, now - 1000);
+        dup.windows.push(dup.windows[0].clone());
+        assert!(!quota_window_expired(&dup, now));
     }
 }

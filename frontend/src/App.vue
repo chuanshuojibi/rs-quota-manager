@@ -18,14 +18,14 @@ import PlanBadge from './PlanBadge.vue'
 import ExportDialog from './ExportDialog.vue'
 import { ref,computed } from 'vue'
 import OpsCenter from './OpsCenter.vue'
-import { useOps,percent,five,auth,quality,health,countdown } from './ops'
+import { useOps,percent,five,pendingFive,overlay,auth,quality,health,countdown } from './ops'
 import { avatarTone, canReset, csv, isAutomaticEligible, isLimited, selectable, status, time, week, weeks } from './format'
 import { useQuotaManager } from './useQuotaManager'
 import type { Row } from './types'
 
 const ops=useOps()
 const {tab,byId,selectedOps,filterOps,report}=ops
-const view=(row:Row)=>byId.value.get(row.account.account_id)
+const view=(row:Row)=>overlay(row,byId.value.get(row.account.account_id),ops.time.value)
 const showOps=ref(true)
 const opsOptions=Object.entries({all:'运维筛选',eligible:'有效订阅',ready:'当前可用',issues:'异常待查',five:'5h 已耗尽',week:'周限已耗尽',authorization:'授权异常',quality:'确认降智',busy:'冷却或恢复中',coverage:'额度数据缺失',today:'今日有恢复'}).map(([value,label])=>({value,label}))
 function applyOps(key:string){clearFilters();filterOps.value=key;tab.value='账号管理'}
@@ -110,7 +110,7 @@ const statusTone = (row: Row) => showOps.value&&view(row)&&health(view(row))!=='
         <template #identity="{ row }"><div class="account-cell"><span class="account-avatar" :class="`tone-${avatarTone(row.account.account_id)}`">{{ accountEmail(row).slice(0, 1).toUpperCase() }}</span><button class="account-name op-name" :title="rowTitle(row)" :disabled="!view(row)" @click="selectedOps=row.account.account_id">{{ accountEmail(row) }}<small v-if="showOps&&view(row)?.groups.length" class="sub">{{view(row)?.groups.join(' / ')}}</small></button></div></template>
         <template #plan="{ row }"><PlanBadge :plan="row.account.plan_type" /></template>
         <template #status="{ row }"><span class="account-status" :class="`status-${statusTone(row)}`" :title="row.state.error || status(row)"><i></i>{{showOps&&view(row)&&!row.state.pending&&!row.state.error?health(view(row)):status(row)}}</span></template>
-        <template #opFive="{row}">{{percent(five(view(row)))}}<small class="sub">{{countdown(view(row)?.reset[0],ops.time.value)}}</small></template>
+        <template #opFive="{row}">{{pendingFive(view(row))?'待刷新':percent(five(view(row)))}}<small class="sub">{{pendingFive(view(row))?'周期已过':countdown(view(row)?.reset[0],ops.time.value)}}</small></template>
         <template #opAuth="{row}">{{auth(view(row))}}</template>
         <template #opQuality="{row}">{{report?.summary.sources[1]?quality(view(row)):'未知'}}</template>
         <template #weekly="{ row }"><div v-if="week(row)" class="weekly-cell" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`"><div class="quota-value" :class="{ warning: isLimited(row) }">{{ week(row)?.used_percent == null ? '未知' : `${week(row)!.used_percent!.toFixed(1)}%` }}<span>已用</span></div><div class="quota-track"><i :class="{ exhausted: isLimited(row) }" :style="{ width: `${Math.min(100, Math.max(0, week(row)?.used_percent || 0))}%` }"></i></div><details v-if="weeks(row).length > 1" class="extra"><summary>其他周限</summary><span v-for="window in weeks(row)" :key="window.key">{{ window.key }} · {{ window.used_percent ?? '未知' }}%</span></details></div><span v-else class="muted">无周限数据</span></template>

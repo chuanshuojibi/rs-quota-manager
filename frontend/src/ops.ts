@@ -1,5 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request } from './api/request'
+import type { QuotaWindow, Row } from './types'
 type Pair = [number | null, number | null]
 type Job = {
   busy?: boolean
@@ -22,6 +23,7 @@ export type AccountOps = {
   quality: Job | null
   raw: Pair
   reset: Pair
+  expiredFive?: boolean
   cards: number | null
 }
 export type Entry = { ref?:string; id: string; at: number; label: string }
@@ -80,6 +82,90 @@ export const countdown = (v?: number | null, at = Date.now()) => {
   return (m >= 1440 ? Math.floor(m / 1440) + '天 ' : '') + Math.floor((m % 1440) / 60) + '小时 ' + (m % 60) + '分'
 }
 export const five = (r?: AccountOps) => (!r || r.raw[1] == null ? null : r.raw[1] === 0 ? 0 : r.raw[0])
+const isCodexKey = (key: string) => key.split(':')[0]?.toLowerCase() === 'codex'
+const uniqueQuotaWindow = (row: Row | undefined, seconds: number): QuotaWindow | undefined => {
+  const matches = row?.quota?.windows.filter((w) => w.window_seconds === seconds && isCodexKey(w.key)) ?? []
+  return matches.length === 1 ? matches[0] : undefined
+}
+const validUsed = (w: QuotaWindow | undefined) =>
+  w?.used_percent != null && w.used_percent >= 0 && w.used_percent <= 100
+const isExpiredWindow = (w: QuotaWindow | undefined, at: number) =>
+  validUsed(w) && w!.reset_at_ms != null && w!.reset_at_ms <= at
+const remainingRatio = (w: QuotaWindow | undefined, at: number): number | null => {
+  if (!validUsed(w)) return null
+  if (w!.reset_at_ms != null && w!.reset_at_ms <= at) return null
+  return (100 - w!.used_percent!) / 100
+}
+export function overlay(row: Row | undefined, op: AccountOps | undefined, at = Date.now()): AccountOps | undefined {
+  if (!op) return undefined
+  if (op.reason) return op
+  const w5 = uniqueQuotaWindow(row, 18000)
+  const w7 = uniqueQuotaWindow(row, 604800)
+  const observed = row?.quota?.observed_at_ms ?? null
+  if (observed != null && observed > (op.observed ?? 0)) {
+    const raw: Pair = [op.raw[0], op.raw[1]]
+    const reset: Pair = [op.reset[0], op.reset[1]]
+    const windows: [QuotaWindow | undefined, 0 | 1][] = [
+      [w5, 0],
+      [w7, 1],
+    ]
+    for (const [w, idx] of windows) {
+      if (!w) continue
+      const r = remainingRatio(w, at)
+      if (r != null) {
+        raw[idx] = r
+        reset[idx] = w.reset_at_ms != null && w.reset_at_ms > at ? w.reset_at_ms : null
+      } else if (isExpiredWindow(w, at)) {
+        raw[idx] = null
+        reset[idx] = null
+      }
+    }
+    const expiredFive = raw[0] == null && raw[1] != null && isExpiredWindow(w5, at)
+    return { ...op, raw, reset, observed, expiredFive }
+  }
+  if (!op.expiredFive && op.raw[0] == null && op.raw[1] != null && isExpiredWindow(w5, at)) {
+    return { ...op, expiredFive: true }
+  }
+  return op
+}
+export const pendingFive = (r?: AccountOps) =>
+  !!r && !r.reason && r.raw[1] != null && r.raw[1] !== 0 && r.raw[0] == null && !!r.expiredFive
+export function matchesOps(key: string, r: AccountOps | undefined, at = Date.now()): boolean {
+  if (key === 'all') return true
+  if (!r) return false
+  switch (key) {
+    case 'eligible':
+      return !r.reason
+    case 'ready':
+      return valid(r)
+    case 'issues':
+      return (
+        r.reason === 'authorization' ||
+        r.quality?.verdict === 'degraded' ||
+        r.reason === 'error' ||
+        (!r.reason && five(r) == null)
+      )
+    case 'five':
+      return !r.reason && five(r) === 0
+    case 'week':
+      return !r.reason && r.raw[1] === 0
+    case 'authorization':
+      return r.reason === 'authorization'
+    case 'quality':
+      return r.quality?.verdict === 'degraded'
+    case 'busy':
+      return !!r.auth?.busy
+    case 'coverage':
+      return !r.reason && five(r) == null
+    case 'today':
+      return (
+        !r.reason &&
+        r.reset.some((t) => t && t > at && clock(t).slice(0, 5) === clock(at).slice(0, 5))
+      )
+    default:
+      return false
+  }
+}
 export const reasons: Record<string, string> = {
   disabled: '已停用',
   authorization: '授权异常',
@@ -143,7 +229,9 @@ export const health = (r?: AccountOps) =>
           : five(r) === 0
             ? '5h 已满'
             : five(r) == null
-              ? '缺少数据'
+              ? r.expiredFive && r.raw[1] != null
+                ? '待刷新'
+                : '缺少数据'
               : r.status !== 'normal'
                 ? '暂不可用'
                 : '正常'
@@ -172,26 +260,18 @@ export function useOps() {
   const stale = computed(
     () => !!report.value?.failedAt || !report.value?.at || time.value - report.value.at >= 900000,
   )
-  const tests = computed<Record<string, (r: AccountOps) => boolean>>(() => ({
-    eligible: (r) => !r.reason,
-    ready: (r) => !!report.value?.summary.sources[1] && valid(r),
-    issues: (r) =>
-      r.reason === 'authorization' ||
-      r.quality?.verdict === 'degraded' ||
-      r.reason === 'error' ||
-      (!r.reason && five(r) == null),
-    five: (r) => !r.reason && five(r) === 0,
-    week: (r) => !r.reason && r.raw[1] === 0,
-    authorization: (r) => r.reason === 'authorization',
-    quality: (r) => r.quality?.verdict === 'degraded',
-    busy: (r) => !!r.auth?.busy,
-    coverage: (r) => !r.reason && five(r) == null,
-    today: (r) =>
-      !r.reason &&
-      r.reset.some((t) => t && t > time.value && clock(t).slice(0, 5) === clock(time.value).slice(0, 5)),
-  }))
   const pool = computed(() =>
-    filterOps.value === 'all' ? null : new Set(list.value.filter(tests.value[filterOps.value]).map((r) => r.id)),
+    filterOps.value === 'all'
+      ? null
+      : new Set(
+          list.value
+            .filter((r) =>
+              filterOps.value === 'ready'
+                ? !!report.value?.summary.sources[1] && valid(r)
+                : matchesOps(filterOps.value, r, time.value),
+            )
+            .map((r) => r.id),
+        ),
   )
   async function update() {
     if (updating.value) return

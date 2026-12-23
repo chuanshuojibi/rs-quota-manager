@@ -2,6 +2,7 @@ import { readCapacity } from './capacity'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import { firstExpiry, canReset, isAutomaticEligible, isFree, isLimited, planKey, planLabel, selectable, status, week } from './format'
+import { matchesOps, overlay } from './ops'
 import type { Row, Settings, SettingsResult } from './types'
 
 type Parameters = Omit<Settings, 'automatic'>
@@ -33,11 +34,18 @@ export function useQuotaManager(ops: import("./ops").Ops) {
   })
   const filtered = computed(() => {
     const query = search.value.trim().toLowerCase()
-    const matches = rows.value.filter(row => (!ops.pool.value||ops.pool.value.has(row.account.account_id)) && (!query || `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query))
+    const matches = rows.value.filter(row => {
+      if (ops.filterOps.value !== 'all') {
+        const current = overlay(row, ops.byId.value.get(row.account.account_id), ops.time.value)
+        if (ops.filterOps.value === 'ready' && !ops.report.value?.summary.sources[1]) return false
+        if (!matchesOps(ops.filterOps.value, current, ops.time.value)) return false
+      }
+      return (!query || `${row.account.name} ${row.account.account_id} ${row.account.email ?? ''}`.toLowerCase().includes(query))
       && (membership.value === 'all' || planKey(row) === membership.value)
       && (filter.value === 'all' || (filter.value === 'limited' && isLimited(row)) || (filter.value === 'cards' && (row.state.cards?.availableCount ?? 0) > 0)
         || (filter.value === 'pending' && !!row.state.pending) || (filter.value === 'unknown' && !row.state.cards) || (filter.value === 'error' && !!row.state.error)
-        || (filter.value === 'disabled' && !row.account.enabled) || (filter.value === 'automatic' && row.state.automatic && settings.value.value.automatic)))
+        || (filter.value === 'disabled' && !row.account.enabled) || (filter.value === 'automatic' && row.state.automatic && settings.value.value.automatic))
+    })
     if (order.value === 'name') return matches.sort((a, b) => a.account.name.localeCompare(b.account.name))
     const now = Date.now()
     const byExpiry = order.value === 'expiry'

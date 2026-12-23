@@ -13,6 +13,8 @@ pub struct Row {
     pub reason: Option<String>,
     pub raw: [Option<f64>; 2],
     pub reset: [Option<i64>; 2],
+    #[serde(default, rename = "expiredFive")]
+    pub expired_five: bool,
     pub auth: Value,
     pub quality: Value,
     pub cards: Option<u64>,

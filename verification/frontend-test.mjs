@@ -140,5 +140,42 @@ try {
   assert.ok(exported.includes('"acct-1"') && exported.includes('"\'=sample full name"') && exported.includes('"sample@example.com"'))
   assert.ok(isFree({ ...row, account: { ...row.account, plan_type: ' Free ' } }))
   check('CSV retains full identity and formula escaping; Free scope remains normalized')
+  const { overlay, health, pendingFive, matchesOps, five } = await server.ssrLoadModule('/src/ops.ts')
+  const opBase = { id: 'acct-1', reason: null, status: 'normal', groups: [], observed: stamp - 300000, auth: null, quality: null, raw: [null, 0.51], reset: [null, stamp + 86400000], cards: 0 }
+  const freshRow = { ...row, quota: { account_id: 'acct-1', observed_at_ms: stamp, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 0, reset_at_ms: stamp + 18000000 },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 49, reset_at_ms: stamp + 86400000 },
+  ] } }
+  const refreshedOp = overlay(freshRow, opBase, stamp)
+  assert.equal(five(refreshedOp), 1)
+  assert.equal(refreshedOp.reset[0], stamp + 18000000)
+  assert.equal(health(refreshedOp), '正常')
+  assert.equal(pendingFive(refreshedOp), false)
+  assert.equal(matchesOps('issues', refreshedOp, stamp), false)
+  const expiredRow = { ...row, quota: { account_id: 'acct-1', observed_at_ms: stamp - 400000, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 15, reset_at_ms: stamp - 1000 },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] } }
+  const expiredOp = overlay(expiredRow, opBase, stamp)
+  assert.equal(pendingFive(expiredOp), true)
+  assert.equal(health(expiredOp), '待刷新')
+  assert.equal(matchesOps('issues', expiredOp, stamp), true)
+  assert.equal(matchesOps('coverage', expiredOp, stamp), true)
+  const missingRow = { ...row, quota: { account_id: 'acct-1', observed_at_ms: stamp - 400000, windows: [
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] } }
+  const missingOp = overlay(missingRow, opBase, stamp)
+  assert.equal(pendingFive(missingOp), false)
+  assert.equal(health(missingOp), '缺少数据')
+  assert.equal(matchesOps('issues', missingOp, stamp), true)
+  const duplicateRow = { ...row, quota: { account_id: 'acct-1', observed_at_ms: stamp, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 0, reset_at_ms: stamp + 18000000 },
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 5, reset_at_ms: stamp + 18000000 },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] } }
+  assert.equal(five(overlay(duplicateRow, opBase, stamp)), null)
+  const disabledOp = { ...opBase, reason: 'disabled' }
+  assert.equal(overlay(freshRow, disabledOp, stamp), disabledOp)
+  check('Fresh quota overlay updates 5h immediately and expired idle windows separate 待刷新 from 缺少数据')
   console.log(JSON.stringify({ passed: passed.length, tests: passed, productionRequests: 0 }, null, 2))
 } finally { delete globalThis.window; await server.close() }

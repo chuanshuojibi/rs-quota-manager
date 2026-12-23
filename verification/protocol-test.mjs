@@ -49,7 +49,12 @@ async function callback(meta, payload) {
   }
   if (meta.method === 'host.data.quota.get' || meta.method === 'host.quota_observations.refresh') {
     const q = structuredClone(quotas.get(data.account_id))
-    if (meta.method.includes('refresh')) { refreshCalls.push(data.account_id); q.observed_at_ms = Date.now(); if (activeMode === 'recovered') q.windows[0].used_percent = 10 }
+    if (meta.method.includes('refresh')) {
+      refreshCalls.push(data.account_id)
+      if (activeMode === 'refresh_error') return error(meta.id, 'upstream')
+      q.observed_at_ms = Date.now()
+      if (activeMode === 'recovered') q.windows[0].used_percent = 10
+    }
     return result(meta.id, {}, q)
   }
   if (meta.method === 'host.auth.get_runtime') {
@@ -402,5 +407,45 @@ try {
   const failed=(await request('api/ops/overview')).value
   assert.ok(failed.failedAt>0);assert.equal(failed.summary.total,1000)
   check('Unavailable peers and repeated account page retain last known snapshot without inventing quality totals')
+  const expiredAt = Date.now() - 1000
+  quotas.set('acct_001', { schema_version: 1, account_id: 'acct_001', observed_at_ms: expiredAt, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 15, reset_at_ms: expiredAt },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] })
+  quotas.set('acct_002', { schema_version: 1, account_id: 'acct_002', observed_at_ms: expiredAt, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 15, reset_at_ms: expiredAt },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] })
+  records.get('account/acct_001').value.cardsCheckedAtMs = null
+  records.get('account/acct_002').value.cardsCheckedAtMs = null
+  records.get('scan').value.cursor = null
+  const beforeAutoRefresh = refreshCalls.length
+  const beforeCardCheck = cardQueries
+  await scan()
+  assert.equal(cardQueries, beforeCardCheck + 1)
+  assert.equal(refreshCalls.length, beforeAutoRefresh)
+  records.get('scan').value.cursor = null
+  await scan()
+  assert.deepEqual(refreshCalls.slice(beforeAutoRefresh), ['acct_001'])
+  records.get('scan').value.cursor = null
+  await scan()
+  assert.equal(refreshCalls.length, beforeAutoRefresh + 1)
+  check('Reconcile alternates card checks and expired quota auto-refresh without starvation and skips disabled accounts')
+  quotas.set('acct_003', { schema_version: 1, account_id: 'acct_003', observed_at_ms: expiredAt, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 15, reset_at_ms: expiredAt },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 25, reset_at_ms: stamp + 86400000 },
+  ] })
+  records.get('account/acct_003').value.error = null
+  records.get('scan').value.cursor = 'acct_002'
+  activeMode = 'refresh_error'
+  const beforeErrRefresh = refreshCalls.length
+  await scan()
+  assert.deepEqual(refreshCalls.slice(beforeErrRefresh), ['acct_003'])
+  assert.match(records.get('account/acct_003').value.error, /过期额度自动刷新失败/)
+  records.get('scan').value.cursor = 'acct_002'
+  await scan()
+  assert.equal(refreshCalls.length, beforeErrRefresh + 1)
+  activeMode = 'normal'
+  check('Failed auto-refresh records a visible error and backs off without retrying immediately')
   await stop(); console.log(JSON.stringify({ passed: passed.length, tests: passed, mockRedemptions: posts.length, productionRequests: 0 }, null, 2))
 } catch (e) { child?.kill(); console.error(e); process.exitCode = 1 }

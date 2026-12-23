@@ -55,7 +55,7 @@ pub fn exclusion(account: &Value) -> Option<&'static str> {
     None
 }
 
-pub fn remaining(quota: &Value, seconds: u64, timestamp: i64) -> Option<f64> {
+fn unique_window(quota: &Value, seconds: u64) -> Option<&Value> {
     let mut matches = quota["windows"].as_array()?.iter().filter(|w| {
         w["accountWide"] == true
             && w["windowSeconds"] == seconds
@@ -66,22 +66,41 @@ pub fn remaining(quota: &Value, seconds: u64, timestamp: i64) -> Option<f64> {
             })
     });
     let w = matches.next()?;
-    if matches.next().is_some() || w["stale"] == true {
-        return None;
-    }
-    if let Some(reset) = w["resetAt"].as_str()
-        && chrono::DateTime::parse_from_rfc3339(reset)
-            .ok()?
-            .timestamp_millis()
-            <= timestamp
-    {
-        return None;
-    }
+    (matches.next().is_none() && w["stale"] != true).then_some(w)
+}
+
+fn valid_remaining(w: &Value) -> Option<f64> {
     if w["limitReached"] == true {
         return Some(0.0);
     }
     let used = w["usedPercent"].as_f64()?;
     (0.0..=100.0).contains(&used).then_some(100.0 - used)
+}
+
+fn window_expired(w: &Value, timestamp: i64) -> Option<bool> {
+    match w["resetAt"].as_str() {
+        Some(reset) => Some(
+            chrono::DateTime::parse_from_rfc3339(reset)
+                .ok()?
+                .timestamp_millis()
+                <= timestamp,
+        ),
+        None => Some(false),
+    }
+}
+
+pub fn remaining(quota: &Value, seconds: u64, timestamp: i64) -> Option<f64> {
+    let w = unique_window(quota, seconds)?;
+    if window_expired(w, timestamp)? {
+        return None;
+    }
+    valid_remaining(w)
+}
+
+pub fn expired(quota: &Value, seconds: u64, timestamp: i64) -> bool {
+    unique_window(quota, seconds).is_some_and(|w| {
+        window_expired(w, timestamp) == Some(true) && valid_remaining(w).is_some()
+    })
 }
 
 pub async fn page(host: &HostClient, query: &str) -> Result<Value, PluginFault> {
