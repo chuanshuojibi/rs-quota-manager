@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "quota-manager"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "chrono",
  "gateway-plugin-sdk",
