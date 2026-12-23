@@ -6,6 +6,7 @@ const binary = process.argv[2] || fileURLToPath(new URL(`../backend/target/debug
 const peer=process.env.OPS_PEER
 const pluginId='personal.'+(peer||'quota-manager')
 const linked=new Map()
+let rowPartReads=0
 let unavailable=false,duplicatePage=false, opsActions=0,large=0, sendCount=0, monitorPayload
 const stamp = Date.now()
 const account = (id, enabled = true, plan = 'team') => ({ account_id: id, provider_id: 'openai', name: `team+${id}+2026/10/28+workspace3`, email: `${id}@example.com`, group_ids: [], enabled, updated_at_ms: stamp, plan })
@@ -56,6 +57,7 @@ async function callback(meta, payload) {
     const a = accounts.find(a => a.account_id === data.account_id)
     return result(meta.id, {}, runtimeAccount(a))
   }
+  if (meta.method === 'host.state.get' && data.key.startsWith('ops/ops/rows/')) rowPartReads++
   if (meta.method === 'host.state.get') return result(meta.id, { record: records.get(data.key) ?? null })
   if (meta.method === 'host.state.put') {
     if (data.key === 'automation' && failSelectionWrite) { failSelectionWrite = false; return error(meta.id) }
@@ -336,14 +338,27 @@ try {
     assert.deepEqual(v.summary.sources,[true,true]);assert.equal(v.summary.total,large)
     assert.equal(v.summary.balance[0],large*0.75)
     const seen=new Set()
+    rowPartReads=0
     for(let offset=0;offset<large;offset+=100){
       const rows=(await request('api/ops/accounts',undefined,'offset='+offset+'&at='+v.at)).value.items
       for(const r of rows)seen.add(r.id)
     }
     assert.equal(seen.size,large)
+    assert.equal(rowPartReads,state().parts, "one snapshot read per full pagination")
     console.log('BENCH',large,'sample_ms',Math.round(collected-start),'read_ms',Math.round(performance.now()-collected))
   }
   check('47/100/500/1000 accounts with all pages joined')
+  rowPartReads=0
+  const pageAt = state().snap.at
+  const readPage = offset => request('api/ops/accounts',undefined,'at='+pageAt+'&offset='+offset)
+  await readPage(0)
+  assert.equal(rowPartReads,state().parts,'last page released the previous cache')
+  records.get('ops/ops/status').version++
+  await readPage(100)
+  assert.equal(rowPartReads,2*state().parts,'new state revision invalidates the cache')
+  await readPage(200)
+  assert.equal(rowPartReads,2*state().parts,'same revision reuses the cached snapshot')
+  check('Pagination releases completed reads and respects state revision changes')
   const action=(kind,accountId,requestId=crypto.randomUUID())=>request('api/ops/action',{kind,accountId,requestId,confirmed:true})
   const ref=crypto.randomUUID()
   assert.equal((await action('auth','acct_003',ref)).status,200)

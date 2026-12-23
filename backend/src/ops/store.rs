@@ -14,7 +14,10 @@ pub fn pack<T: Serialize>(data: &T) -> Result<String, PluginFault> {
 fn unpack<T: serde::de::DeserializeOwned>(data: &str) -> Result<T, PluginFault> {
     let bad = || fault("历史快照格式无效");
     let bytes = STANDARD.decode(data).map_err(|_| bad())?;
-    serde_json::from_reader(ZlibDecoder::new(&bytes[..]).take(32 * 1024 * 1024)).map_err(|_| bad())
+    serde_json::from_reader(std::io::BufReader::new(
+        ZlibDecoder::new(&bytes[..]).take(32 * 1024 * 1024),
+    ))
+    .map_err(|_| bad())
 }
 pub async fn put<T: Serialize>(h: &HostClient, key: &str, v: &T) -> Result<(), PluginFault> {
     let (_, ver) = load::<Value>(h, key).await?;

@@ -1,6 +1,50 @@
 //! 运维页面只读接口和单账号操作
 use super::*;
 use gateway_plugin_sdk::{call::management::ManagementRequest, client::TypedCall};
+use std::sync::{Arc, Mutex};
+const PAGE_SIZE: usize = 100;
+
+// One SDK process serves one instance. Keep only one in-progress read, and
+// never consult the page cache for actions, detail requests or maintenance.
+struct Pages {
+    revision: (u64, i64, usize, usize),
+    rows: Arc<Vec<Row>>,
+}
+static PAGES: Mutex<Option<Pages>> = Mutex::new(None);
+pub(super) fn clear_pages() {
+    *PAGES.lock().unwrap() = None;
+}
+async fn page_rows(
+    h: &HostClient,
+    s: &State,
+    version: Option<u64>,
+    offset: usize,
+) -> Result<Arc<Vec<Row>>, PluginFault> {
+    let Some(v) = version else {
+        return store::current(h, s).await.map(Arc::new);
+    };
+    let revision = (v, s.snap.at, s.slot, s.parts);
+    let end = offset.saturating_add(PAGE_SIZE);
+    {
+        let mut cache = PAGES.lock().unwrap();
+        if let Some(pages) = cache.as_ref().filter(|p| p.revision == revision) {
+            let rows = Arc::clone(&pages.rows);
+            if end >= rows.len() {
+                *cache = None;
+            }
+            return Ok(rows);
+        }
+    }
+    let rows = Arc::new(store::current(h, s).await?);
+    if rows.len() > end && rows.len() <= 2000 {
+        *PAGES.lock().unwrap() = Some(Pages {
+            revision,
+            rows: Arc::clone(&rows),
+        });
+    }
+    Ok(rows)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Action {
@@ -17,7 +61,7 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
         url::form_urlencoded::parse(call.request.query.trim_start_matches('?').as_bytes())
             .into_owned()
             .collect();
-    let (s, _) = load::<State>(h, STATE).await?;
+    let (s, version) = load::<State>(h, STATE).await?;
     if path == "api/ops/settings" {
         let (cfg, ver) = load::<Settings>(h, CFG).await?;
         if call.request.method == "GET" {
@@ -69,8 +113,8 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
             )
         }
         "api/ops/accounts" | "api/ops/calendar" => {
-            let rows = store::current(h, &s).await?;
-            let page = rows.iter().skip(offset).take(100);
+            let rows = page_rows(h, &s, version, offset).await?;
+            let page = rows.iter().skip(offset).take(PAGE_SIZE);
             let items = if path.ends_with("calendar") {
                 page.map(|r| json!({"id":r.id,"reset":r.reset,"raw":r.raw,"reason":r.reason}))
                     .collect::<Vec<_>>()

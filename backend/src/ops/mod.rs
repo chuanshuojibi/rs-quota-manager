@@ -217,6 +217,7 @@ pub async fn tick(h: &HostClient, config: &Value) -> Result<(), PluginFault> {
             .is_some_and(|u| u.starts_with("https://"));
     let mut version = ver;
     if due {
+        api::clear_pages();
         collect(h, &mut s, &cfg, at).await?;
         s.failed_at = 0;
         version = Some(save(h, STATE, &s, ver).await?);
