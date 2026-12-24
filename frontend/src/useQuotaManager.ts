@@ -49,7 +49,15 @@ export function useQuotaManager(ops: import("./ops").Ops) {
     if (order.value === 'name') return matches.sort((a, b) => a.account.name.localeCompare(b.account.name))
     const now = Date.now()
     const byExpiry = order.value === 'expiry'
-    return matches.map(row => ({ row, key: byExpiry ? firstExpiry(row, now) : -(week(row)?.used_percent ?? -1) }))
+    const byUsd = order.value === 'usd'
+    return matches.map(row => ({
+      row,
+      key: byExpiry
+        ? firstExpiry(row, now)
+        : byUsd
+          ? -(ops.byId.value.get(row.account.account_id)?.cost?.usd ?? -1)
+          : -(week(row)?.used_percent ?? -1),
+    }))
       .sort((a, b) => a.key === b.key ? 0 : a.key - b.key)
       .map(item => item.row)
   })

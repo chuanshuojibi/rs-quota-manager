@@ -22,6 +22,10 @@ pub struct Row {
     #[serde(default)]
     pub expires: Option<i64>,
     pub observed: Option<i64>,
+    #[serde(default)]
+    pub plan: String,
+    #[serde(default)]
+    pub cost: Option<cost::Cost>,
     pub usage: [f64; 2],
     pub weights: [f64; 2],
 }

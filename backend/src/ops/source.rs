@@ -103,15 +103,20 @@ pub fn read(a: &Value, at: i64) -> Row {
         timestamp(&w["resetAt"]).filter(|t| *t > at)
     });
     let expired_five = raw[0].is_none() && raw[1].is_some() && expired(q, 18000, at);
+    let reason = exclusion(a).map(str::to_owned);
+    let plan = cost::normalize_plan(a["planType"].as_str());
+    let cost_info = cost::extract(a, reason.is_some(), raw, reset, at);
     Row {
         id: a["id"].as_str().unwrap_or_default().to_owned(),
         status: a["status"].as_str().unwrap_or("unknown").to_owned(),
-        reason: exclusion(a).map(str::to_owned),
+        reason,
         raw,
         reset,
         expired_five,
         expires: timestamp(&a["subscription"]["expiresAt"]),
         observed: timestamp(&q["refreshedAt"]),
+        plan,
+        cost: cost_info,
         groups: a["groups"]
             .as_array()
             .into_iter()

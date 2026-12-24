@@ -1,6 +1,7 @@
 //! 后台增量采样与可选监控同步
 mod alerts;
 mod api;
+mod cost;
 mod forecast;
 mod source;
 mod store;
@@ -41,6 +42,8 @@ impl Default for Settings {
 struct State {
     #[serde(default)]
     insights: Value,
+    #[serde(default)]
+    cost_summary: Value,
     snap: Snapshot,
     forecast: Forecast,
     slot: usize,
@@ -206,6 +209,11 @@ async fn collect(
             .map(|p| p.balance);
     }
     s.insights = json!({"resources":resources,"windows":statistics(&points,at)});
+    let (mut cost_samples, cost_ver) = load::<Vec<cost::FullWeekSample>>(h, cost::SAMPLES_KEY).await?;
+    if cost::update_samples(&mut cost_samples, &rows, at) {
+        save(h, cost::SAMPLES_KEY, &cost_samples, cost_ver).await?;
+    }
+    s.cost_summary = cost::summarize(&rows, &cost_samples, sources[1], at);
     sum.minimum = s.forecast.points.first().map(|_| s.forecast.minimum);
     sum.risk = s.forecast.risk;
     alerts::transition(s, cfg, s.recent.len());

@@ -184,5 +184,13 @@ try {
   ] } }
   assert.equal(matchesOps('week', overlay(exhaustedRow, opBase, stamp), stamp), true)
   check('Fresh quota overlay updates 5h/ready/week immediately and expired idle windows separate 待刷新 from 缺少数据')
+  const { usd, costLabel, costWindowLabel } = await server.ssrLoadModule('/src/ops.ts')
+  assert.equal(usd(null), '未知')
+  assert.equal(usd(NaN), '未知')
+  assert.equal(usd(1234.5), '$1,234.50')
+  assert.equal(costLabel({ window: 'weekly', status: 'partial', usd: 18.4 }), '$18.40*')
+  assert.equal(costLabel({ window: 'weekly', status: 'unknown', usd: null }), '未知')
+  assert.equal(costWindowLabel('weekly'), '周限周期')
+  check('USD formatting distinguishes partial, unknown and window labels')
   console.log(JSON.stringify({ passed: passed.length, tests: passed, productionRequests: 0 }, null, 2))
 } finally { delete globalThis.window; await server.close() }

@@ -12,6 +12,72 @@ type Job = {
   until?: number
   at?: number
 }
+export type CostInfo = {
+  window: string
+  status: string
+  usd?: number | null
+  tokens?: number | null
+  requests?: number | null
+  unknownCount?: number
+  impliedWeekUsd?: number | null
+  fiveTokens?: number | null
+  impliedFiveUsd?: number | null
+}
+export type PlanCostStats = {
+  plan: string
+  totalAccounts: number
+  eligibleAccounts: number
+  windowKinds: string[]
+  pricedAccounts: number
+  currentUsdTotal: number | null
+  partialAccounts: number
+  unknownAccounts: number
+  estimated: {
+    sampleCount: number
+    median: number | null
+    weightedMean: number | null
+    p25: number | null
+    p75: number | null
+  }
+  exhausted: {
+    sampleCount: number
+    median: number | null
+    mean: number | null
+    min: number | null
+    max: number | null
+  }
+  unitWeekUsd: number | null
+  unitWeekSource: 'exhausted' | 'estimated' | null
+  unitWeekSamples: number
+  unitFiveUsd: number | null
+  unitFiveSamples: number
+  projectedWeekTotalUsd: number | null
+  projectedFiveTotalUsd: number | null
+  excluded: {
+    lowUsage: number
+    partial: number
+    unknown: number
+    nonWeekly: number
+    expiredWindow: number
+    excludedAccount: number
+  }
+}
+export type CostSummary = {
+  at: number
+  overall: {
+    currentUsdTotal: number | null
+    pricedAccounts: number
+    partialAccounts: number
+    eligibleAccounts: number
+    coveredFiveAccounts: number
+    coveredWeekAccounts: number
+    projectedTotal: Pair
+    remaining: Pair
+    adjusted: Pair
+    ratePerAccount: Pair
+  }
+  plans: PlanCostStats[]
+}
 export type AccountOps = {
   expires?: number|null
   id: string
@@ -19,6 +85,8 @@ export type AccountOps = {
   status: string
   groups: string[]
   observed: number | null
+  plan?: string
+  cost?: CostInfo | null
   auth: Job | null
   quality: Job | null
   raw: Pair
@@ -51,6 +119,7 @@ export type Report = {
   synced: number
   attempt: number
   compact: boolean
+  costSummary?: CostSummary | null
   alerts: { level: number; count: number; kind: string; at: number }[]
   summary: {
     total: number
@@ -83,6 +152,21 @@ export type Trend = {
   history: Point[]
 }
 export const num = (v?: number | null) => (v == null ? '未知' : v.toFixed(2))
+export const usd = (v?: number | null) =>
+  v == null || !Number.isFinite(v)
+    ? '未知'
+    : '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const usageWindowLabels: Record<string, string> = {
+  weekly: '周限周期',
+  monthly: '月周期',
+  daily: '近 24 小时',
+  recent_week: '近 7 天',
+  general: '累计',
+  quota: '额度周期',
+}
+export const costLabel = (c?: CostInfo | null) =>
+  !c || c.usd == null ? '未知' : usd(c.usd) + (c.status === 'partial' ? '*' : '')
+export const costWindowLabel = (w?: string) => (w ? usageWindowLabels[w] || w : '未知窗口')
 export const percent = (v?: number | null) => (v == null ? '未知' : Number((v * 100).toFixed(1)) + '%')
 export const clock = (t?: number | null) =>
   t ? new Date(t + 28800000).toISOString().slice(5, 16).replace('T', ' ') : '未知'

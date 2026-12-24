@@ -18,7 +18,7 @@ import PlanBadge from './PlanBadge.vue'
 import ExportDialog from './ExportDialog.vue'
 import { ref,computed } from 'vue'
 import OpsCenter from './OpsCenter.vue'
-import { useOps,percent,five,pendingFive,overlay,auth,quality,health,countdown } from './ops'
+import { useOps,percent,five,pendingFive,overlay,auth,quality,health,countdown,costLabel,costWindowLabel,usd } from './ops'
 import { avatarTone, canReset, csv, isAutomaticEligible, isLimited, selectable, status, time, week, weeks } from './format'
 import { useQuotaManager } from './useQuotaManager'
 import type { Row } from './types'
@@ -38,7 +38,7 @@ const preview = import.meta.env.DEV
 const showExport = ref(false), exportText = ref('')
 function exportAccounts() { exportText.value = csv(filtered.value); showExport.value = true }
 const statusOptions = [{ value: 'all', label: '全部状态' }, { value: 'limited', label: '周限已满' }, { value: 'cards', label: '有重置卡' }, { value: 'automatic', label: '自动已开启' }, { value: 'pending', label: '结果待确认' }, { value: 'error', label: '检查异常' }, { value: 'unknown', label: '卡片未查询' }, { value: 'disabled', label: '已停用' }]
-const orderOptions = [{ value: 'name', label: '按账号名称' }, { value: 'used', label: '按周限用量' }, { value: 'expiry', label: '按卡片到期' }]
+const orderOptions = [{ value: 'name', label: '按账号名称' }, { value: 'used', label: '按周限用量' }, { value: 'usd', label: '按等值 USD' }, { value: 'expiry', label: '按卡片到期' }]
 const baseColumns: TableColumn<Row>[] = [
   { key: 'identity', label: '账号', kind: 'identity', minWidth: 320 },
   { key: 'plan', label: '订阅', kind: 'status', width: 95, align: 'center' },
@@ -46,6 +46,7 @@ const baseColumns: TableColumn<Row>[] = [
   { key:'opFive',label:'5h 剩余 / 恢复',kind:'custom',width:145 },
   { key:'opAuth',label:'授权',kind:'custom',width:105 },
   { key:'opQuality',label:'质量',kind:'custom',width:108 },
+  { key:'opUsd',label:'等值 USD',kind:'custom',width:130 },
   { key: 'weekly', label: '周限', kind: 'custom', width: 120 },
   { key: 'reset', label: '周限刷新时间', kind: 'datetime', width: 175 },
   { key: 'cards', label: '重置卡 / 到期时间', kind: 'custom', minWidth: 220 },
@@ -113,6 +114,7 @@ const statusTone = (row: Row) => showOps.value&&view(row)&&health(view(row))!=='
         <template #opFive="{row}">{{pendingFive(view(row))?'待刷新':percent(five(view(row)))}}<small class="sub">{{pendingFive(view(row))?'周期已过':countdown(view(row)?.reset[0],ops.time.value)}}</small></template>
         <template #opAuth="{row}">{{auth(view(row))}}</template>
         <template #opQuality="{row}">{{report?.summary.sources[1]?quality(view(row)):'未知'}}</template>
+        <template #opUsd="{row}"><span :title="view(row)?.cost?.status==='partial'?`含 ${view(row)?.cost?.unknownCount ?? 0} 条未计价请求`:costWindowLabel(view(row)?.cost?.window)">{{costLabel(view(row)?.cost)}}<small v-if="view(row)?.cost" class="sub">{{view(row)?.cost?.impliedWeekUsd!=null?'满额 '+usd(view(row)?.cost?.impliedWeekUsd):costWindowLabel(view(row)?.cost?.window)}}</small></span></template>
         <template #weekly="{ row }"><div v-if="week(row)" class="weekly-cell" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`"><div class="quota-value" :class="{ warning: isLimited(row) }">{{ week(row)?.used_percent == null ? '未知' : `${week(row)!.used_percent!.toFixed(1)}%` }}<span>已用</span></div><div class="quota-track"><i :class="{ exhausted: isLimited(row) }" :style="{ width: `${Math.min(100, Math.max(0, week(row)?.used_percent || 0))}%` }"></i></div><details v-if="weeks(row).length > 1" class="extra"><summary>其他周限</summary><span v-for="window in weeks(row)" :key="window.key">{{ window.key }} · {{ window.used_percent ?? '未知' }}%</span></details></div><span v-else class="muted">无周限数据</span></template>
         <template #reset="{ row }"><span class="date" :title="`额度观测 ${time(row.quota?.observed_at_ms)}`">{{ time(week(row)?.reset_at_ms) }}<small v-if="view(row)" class="sub">{{countdown(view(row)?.reset[1],ops.time.value)}}</small></span></template>
         <template #cards="{ row }"><div class="credits-cell" :title="`卡片观测 ${time(row.state.cardsObservedAtMs)}`"><span class="credit-count" :class="{ muted: !row.state.cards || !row.state.cards.availableCount }"><TicketCheck :size="14" />{{ row.state.cards ? `${row.state.cards.availableCount} 张` : '未查询' }}</span><span v-for="card in selectable(row)" :key="card.id" class="expiry" :title="card.title || '用量重置'">{{ time(card.expiresAt) }}</span><span v-if="row.state.cards && row.state.cards.availableCount > 0 && !selectable(row).length" class="sub">到期信息待更新</span></div></template>

@@ -120,6 +120,23 @@
   margin: 14px 4px 8px 0;
   letter-spacing: -0.5px;
 }
+.op-usd {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--green);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.op-usd.muted {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--z-color-text-secondary);
+}
+.cost-foot {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
 .op-bar {
   height: 6px;
   border-radius: 10px;

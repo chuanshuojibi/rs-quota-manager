@@ -433,3 +433,127 @@ fn diurnal_day_scale_is_clamped_and_partial_mode_is_honest() {
     let f_quiet = predict(&rows, &quiet, &Settings::default());
     assert_eq!(f_quiet.day_scale, [1.0, 1.0]);
 }
+
+#[test]
+fn cost_extract_and_summarize_keep_plans_and_windows_honest() {
+    let at = 1_767_844_800_000_i64;
+    let future_reset = "2026-01-12T04:00:00Z";
+    let past_reset = "2026-01-01T00:00:00Z";
+    let make = |id: &str,
+                plan: &str,
+                window: &str,
+                status: &str,
+                usd: Option<&str>,
+                week_used: f64,
+                five_used: f64,
+                reset: &str,
+                total_tokens: u64,
+                five_tokens: u64,
+                excluded_flag: bool| {
+        let costs = usd
+            .map(|v| json!([{"currency":"USD","estimatedAmount":v}]))
+            .unwrap_or_else(|| json!([]));
+        let a = json!({
+            "id": id,
+            "provider": "openai",
+            "authenticationKind": "oauth",
+            "enabled": !excluded_flag,
+            "status": if excluded_flag { "disabled" } else if week_used >= 100.0 { "quota_exhausted" } else { "normal" },
+            "planType": plan,
+            "quota": {
+                "windows": [
+                    { "accountWide": true, "key": "codex:18000s", "windowSeconds": 18000, "usedPercent": five_used, "resetAt": future_reset, "localUsage": { "totalTokens": five_tokens } },
+                    { "accountWide": true, "key": "codex:604800s", "windowSeconds": 604800, "usedPercent": week_used, "resetAt": reset }
+                ]
+            },
+            "usage": {
+                "windowKind": window,
+                "costEstimateStatus": status,
+                "costs": costs,
+                "totalTokens": total_tokens,
+                "requestCount": 12,
+                "unknownCostCount": if status == "partial" { 2 } else { 0 }
+            }
+        });
+        source::read(&a, at)
+    };
+
+    let plus_a = make("p1", "Plus", "weekly", "known", Some("20.00"), 50.0, 50.0, future_reset, 1000, 200, false);
+    assert_eq!(plus_a.cost.as_ref().unwrap().implied_week_usd, Some(40.0));
+    // five_tokens=200 * ($20/1000) / 0.50 = $8.00
+    assert_eq!(plus_a.cost.as_ref().unwrap().implied_five_usd, Some(8.0));
+
+    let plus_b = make("p2", "Plus", "weekly", "known", Some("30.00"), 50.0, 25.0, future_reset, 1000, 100, false);
+    assert_eq!(plus_b.cost.as_ref().unwrap().implied_week_usd, Some(60.0));
+    assert_eq!(plus_b.cost.as_ref().unwrap().implied_five_usd, Some(12.0));
+
+    let plus_low = make("p3", "Plus", "weekly", "known", Some("1.00"), 5.0, 5.0, future_reset, 50, 50, false);
+    assert_eq!(plus_low.cost.as_ref().unwrap().implied_week_usd, None);
+    assert_eq!(plus_low.cost.as_ref().unwrap().implied_five_usd, None);
+
+    let plus_partial = make("p4", "Plus", "weekly", "partial", Some("15.00"), 50.0, 50.0, future_reset, 500, 200, false);
+    assert_eq!(plus_partial.cost.as_ref().unwrap().implied_week_usd, None);
+
+    let plus_unknown = make("p5", "Plus", "weekly", "unknown", None, 40.0, 40.0, future_reset, 0, 0, false);
+    assert_eq!(plus_unknown.cost.as_ref().unwrap().usd, None);
+
+    let plus_monthly = make("p6", "Plus", "monthly", "known", Some("80.00"), 40.0, 40.0, future_reset, 2000, 200, false);
+    assert_eq!(plus_monthly.cost.as_ref().unwrap().implied_week_usd, None);
+
+    let plus_expired = make("p7", "Plus", "weekly", "known", Some("25.00"), 50.0, 20.0, past_reset, 1000, 100, false);
+    assert_eq!(plus_expired.cost.as_ref().unwrap().implied_week_usd, None);
+
+    let plus_bad = make("p8", "Plus", "weekly", "known", Some("-5.0"), 50.0, 50.0, future_reset, 100, 50, false);
+    assert_eq!(plus_bad.cost.as_ref().unwrap().usd, None);
+
+    // Exhausted weekly account (100% used) gets archived into FullWeekSample
+    let plus_full = make("p9", "Plus", "weekly", "known", Some("44.00"), 100.0, 20.0, future_reset, 2000, 100, false);
+    // Separate Pro plan must never mix with Plus
+    let pro_a = make("r1", "Pro", "weekly", "known", Some("100.00"), 50.0, 50.0, future_reset, 5000, 1000, false);
+    let rows = vec![
+        plus_a, plus_b, plus_low, plus_partial, plus_unknown, plus_monthly, plus_expired, plus_bad, plus_full, pro_a,
+    ];
+
+    let mut samples = Vec::new();
+    assert!(cost::update_samples(&mut samples, &rows, at));
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].id, "p9");
+    assert_eq!(samples[0].usd, 44.0);
+    // Idempotent duplicate update does not add another row
+    assert!(!cost::update_samples(&mut samples, &rows, at + 1000));
+    assert_eq!(samples.len(), 1);
+    // Higher late-settled amount updates the same (id, reset_at) entry
+    let mut late = rows.clone();
+    late[8].cost.as_mut().unwrap().usd = Some(46.0);
+    assert!(cost::update_samples(&mut samples, &late, at + 2000));
+    assert_eq!(samples[0].usd, 46.0);
+    // Old samples expire after 90 days
+    assert!(cost::update_samples(&mut samples, &[], at + 91 * DAY));
+    assert!(samples.is_empty());
+
+    // Re-seed one exhausted sample and summarize with quality online
+    cost::update_samples(&mut samples, &rows, at);
+    let sum = cost::summarize(&rows, &samples, true, at);
+    let plus = sum["plans"].as_array().unwrap().iter().find(|p| p["plan"] == "plus").unwrap();
+    let pro = sum["plans"].as_array().unwrap().iter().find(|p| p["plan"] == "pro").unwrap();
+    assert_eq!(plus["estimated"]["sampleCount"], 3); // p1 (40), p2 (60), p9 (44)
+    assert_eq!(plus["estimated"]["median"], 44.0);
+    assert_eq!(plus["unitWeekSource"], "estimated");
+    assert_eq!(plus["unitWeekUsd"], 44.0);
+    let plus_five = plus["unitFiveUsd"].as_f64().unwrap();
+    assert!((plus_five - 11.0).abs() < 1e-6, "plus_five={plus_five}"); // median of [p1=8.0, p9=11.0, p2=12.0]; p7 excluded (expired week)
+    assert_eq!(plus["exhausted"]["sampleCount"], 1);
+    assert_eq!(plus["excluded"]["lowUsage"], 1);
+    assert_eq!(plus["excluded"]["partial"], 1);
+    assert_eq!(plus["excluded"]["unknown"], 2); // p5 + p8
+    assert_eq!(plus["excluded"]["nonWeekly"], 1);
+    assert_eq!(plus["excluded"]["expiredWindow"], 1);
+    assert_eq!(pro["unitWeekUsd"], 200.0);
+    assert_eq!(pro["unitFiveUsd"], 40.0);
+    // Total projected weekly = 9 eligible Plus * 44 + 1 eligible Pro * 200 = 596
+    assert_eq!(sum["overall"]["projectedTotal"][1], 596.0);
+    // Quality offline suppresses overall.adjusted
+    let sum_offline = cost::summarize(&rows, &samples, false, at);
+    assert!(sum_offline["overall"]["adjusted"][0].is_null());
+    assert!(sum_offline["overall"]["adjusted"][1].is_null());
+}

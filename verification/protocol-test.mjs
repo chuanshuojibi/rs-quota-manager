@@ -107,9 +107,11 @@ async function callback(meta, payload) {
       assert.equal(url.searchParams.has('provider'), false)
       assert.equal(url.searchParams.has('status'), false)
       assert.equal(url.searchParams.get('pageSize'), '50')
-      const window = (windowSeconds, usedPercent) => ({ key: 'codex:' + windowSeconds + 's', accountWide: true, windowSeconds, usedPercent })
+      const futureReset = new Date(Date.now() + 3 * 86400000).toISOString()
+      const window = (windowSeconds, usedPercent) => ({ key: 'codex:' + windowSeconds + 's', accountWide: true, windowSeconds, usedPercent, resetAt: futureReset, localUsage: windowSeconds === 18000 ? { totalTokens: 200 } : undefined })
       const base = { id: 'test', provider: 'openai', enabled: true, authenticationKind: 'oauth', status: 'normal', planType: 'Team',
-        notes: 'private', quota: { windows: [window(18000, 25), window(604800, 60)] } }
+        notes: 'private', quota: { windows: [window(18000, 25), window(604800, 60)] },
+        usage: { windowKind: 'weekly', costEstimateStatus: 'known', costs: [{ currency: 'USD', estimatedAmount: '30.00' }], totalTokens: 1000, requestCount: 10 } }
       const pn=Number(url.searchParams.get('page'))
       const items = large?Array.from({length:Math.min(50,large-(pn-1)*50)},(_,i)=>({...base,id:duplicatePage?'repeat':'acct_'+String(i+(pn-1)*50).padStart(3,'0'),email:'private@example.com'})):[base, { ...base, id: 'missing', quota: { windows: [window(18000, 50)] } },
         { ...base, id: 'disabled', enabled: false }, { ...base, id: 'free', planType: 'Free' },
@@ -260,6 +262,9 @@ try {
   assert.ok(op.value.at, JSON.stringify(op.value))
   assert.equal(op.value.insights.windows.length,4)
   assert.equal(op.value.insights.resources.length,3)
+  assert.ok(op.value.costSummary?.overall?.projectedTotal[1] > 0, JSON.stringify(op.value.costSummary))
+  assert.ok(op.value.costSummary?.plans.some(p => p.plan === 'team' && p.exhausted.sampleCount === 1))
+  assert.equal((await request('api/ops/accounts')).value.items.find(r=>r.id==='test').cost.usd, 30)
   if(process.env.OPS_LINK)for(const item of linked.values())assert.ok('cpu' in item.summary.metrics && 'rss' in item.summary.metrics)
   assert.equal((await request('api/ops/expiry',{accountId:'disabled'})).status,400)
   assert.deepEqual((await request('api/ops/expiry',{accountId:'test'})).value,{expires:1798761600000})

@@ -142,7 +142,7 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
     }
     match path {
         "api/ops/overview" => Ok(
-            json!({"version":1,"failedAt":s.failed_at,"at":at,"summary":s.snap.summary,"alerts":s.snap.alerts,"ok":s.ok,"errors":s.errors,"compact":s.compact,"insights":s.insights,"synced":s.synced,"retry":s.retry,"attempt":s.attempt}),
+            json!({"version":1,"failedAt":s.failed_at,"at":at,"summary":s.snap.summary,"alerts":s.snap.alerts,"ok":s.ok,"errors":s.errors,"compact":s.compact,"insights":s.insights,"costSummary":s.cost_summary,"synced":s.synced,"retry":s.retry,"attempt":s.attempt}),
         ),
         "api/ops/forecast" => Ok(
             json!({"at":at,"forecast":s.forecast,"history":store::samples(h,at,1).await?.into_iter().filter(|p|p.at>=at-DAY && p.at<=at && p.coverage>0.).collect::<Vec<_>>()}),

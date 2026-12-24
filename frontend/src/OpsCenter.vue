@@ -11,6 +11,7 @@ import UsageCalendar from './UsageCalendar.vue'
 import ExpiryCalendar from './ExpiryCalendar.vue'
 import Trend from './Trend.vue'
 import ForecastCard from './ForecastCard.vue'
+import CostSummaryCard from './CostSummaryCard.vue'
 import {
   countdown,
   auth,
@@ -18,6 +19,9 @@ import {
   quality,
   clock,
   num,
+  usd,
+  costLabel,
+  costWindowLabel,
   percent,
   five,
   overlay,
@@ -39,7 +43,13 @@ const emit = defineEmits<{ filter: [key: string]; reload: [] }>()
 const { report, trend, tab, list, byId, problem, update, updating, time, stale, selectedOps } = props.ops
 const tabs = ['运维总览', '账号管理', '容量分析', '恢复日历', '到期日历', '异常中心', '设置']
 const s = computed(() => report.value?.summary)
+const costOverall = computed(() => report.value?.costSummary?.overall)
 const forecast = computed(() => trend.value?.forecast)
+const cardRateUsd = (k: number) => {
+  const unit = costOverall.value?.ratePerAccount[k]
+  const rate = forecast.value?.points.length ? forecast.value.rate[k] : null
+  return unit != null && rate != null ? usd(unit * rate) + '/h' : null
+}
 const index = computed(() => new Map(props.rows.map((r) => [r.account.account_id, r])))
 const name = (id: string) => index.value.get(id)?.account.email || index.value.get(id)?.account.name || id
 const selected = computed(() => overlay(index.value.get(selectedOps.value), byId.value.get(selectedOps.value), time.value))
@@ -313,6 +323,8 @@ const disabled = (k: string) =>
                 <button class="op-link" @click="tab = '容量分析'">分析 <ChevronRight :size="15" /></button>
               </div>
               <strong class="op-total">{{ num(s.balance[k]) }}</strong> 个满额账号
+              <span v-if="costOverall?.remaining[k] != null" class="op-usd"> ≈ {{ usd(costOverall.remaining[k]) }}</span>
+              <span v-else-if="report.costSummary" class="op-usd muted"> · 估值待积累</span>
               <div class="op-bar">
                 <div
                   :style="{
@@ -323,17 +335,28 @@ const disabled = (k: string) =>
               </div>
               <div class="op-line">
                 <span
-                  >剔除确认降智后　<b>{{ num(s.adjusted[k]) }}</b></span
-                ><small>预计消耗 {{ forecast?.points.length ? num(forecast.rate[k]) : '—' }} 个/h</small>
+                  >剔除确认降智后　<b>{{ num(s.adjusted[k]) }}</b><template v-if="costOverall?.adjusted[k] != null">（≈ {{ usd(costOverall.adjusted[k]) }}）</template></span
+                ><small>预计消耗 {{ forecast?.points.length ? num(forecast.rate[k]) : '—' }} 个/h<template v-if="cardRateUsd(k)">（≈ {{ cardRateUsd(k) }}）</template></small>
+              </div>
+              <div v-if="costOverall?.projectedTotal[k] != null" class="op-line cost-foot">
+                <small>
+                  预计满额总额 ≈ {{ usd(costOverall.projectedTotal[k]) }}
+                  <template v-if="(k ? costOverall.coveredWeekAccounts : costOverall.coveredFiveAccounts) < costOverall.eligibleAccounts">
+                    （已覆盖 {{ k ? costOverall.coveredWeekAccounts : costOverall.coveredFiveAccounts }}/{{ costOverall.eligibleAccounts }} 个）
+                  </template>
+                </small>
+                <small v-if="k && costOverall.currentUsdTotal != null">本周期已消耗 {{ usd(costOverall.currentUsdTotal) }}</small>
               </div>
             </section>
           </div>
+          <CostSummaryCard compact :summary="report.costSummary" @open="tab = '容量分析'" />
           <div class="op-line foot">
             <small>两个窗口均有数据 {{ percent(s.coverage) }} · 套餐等权 · 未检测账号不视为已确认降智</small
             ><button class="op-link" @click="emit('filter', 'coverage')">缺失 {{ s.missing }} 个</button>
           </div>
         </template>
         <template v-if="tab === '容量分析' || tab === '运维总览'">
+          <CostSummaryCard v-if="tab === '容量分析'" :summary="report.costSummary" />
           <Insights v-if="tab === '容量分析' && report.insights" :report="report" />
           <ForecastCard
             v-if="forecast"
@@ -506,6 +529,12 @@ const disabled = (k: string) =>
           <small v-for="c in index.get(selected.id)?.state.cards?.credits" :key="c.id"
             >{{ c.expiresAt ? '到期 ' + clock(Date.parse(c.expiresAt)) : '' }} </small
           >　额度观测 {{ clock(selected.observed) }}
+        </p>
+        <p v-if="selected.cost">
+          折算 USD · <b>{{ costLabel(selected.cost) }}</b>（{{ costWindowLabel(selected.cost.window) }}）
+          <template v-if="selected.cost.status === 'partial'"> · 含 {{ selected.cost.unknownCount ?? 0 }} 条未计价</template>
+          <template v-if="selected.cost.impliedWeekUsd != null"> · 推算满额周限 {{ usd(selected.cost.impliedWeekUsd) }}</template>
+          <template v-if="selected.cost.requests != null"> · {{ selected.cost.requests }} 次请求</template>
         </p>
         <h3>最近 7 天事件</h3>
         <div class="op-log">
