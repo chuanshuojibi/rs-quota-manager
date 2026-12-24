@@ -17,6 +17,34 @@ const labels = { good: '容量充裕', tight: '余量偏紧', gap: '预计出现
 const selectedSeries = ref(-1),
   help = ref(false)
 const color = (k: number) => (k ? 'var(--week)' : 'var(--five)')
+const modeLabel = computed(() => {
+  const mode = props.forecast.mode
+  if (mode === 'diurnal') return '昼夜画像'
+  if (mode === 'partial') return '同期 ' + (props.forecast.coveredHours ?? 0) + '/24h'
+  if (props.forecast.hours < 2) return '样本偏短'
+  return '缺历史同期'
+})
+const modeDetail = computed(() => {
+  const scale = props.forecast.dayScale
+  const ratio = scale?.length === 2 ? '（当日倍率 5h ×' + num(scale[0]) + ' / 周限 ×' + num(scale[1]) + '）' : ''
+  if (props.forecast.mode === 'diurnal') {
+    return (
+      '按北京时间各小时近 14 天历史同期加权中位数估算（样本充足时区分工作日/周末）' +
+      ratio +
+      '，近 2 小时平滑衔接当前速率。'
+    )
+  }
+  if (props.forecast.mode === 'partial') {
+    return (
+      '已有 ' +
+      (props.forecast.coveredHours ?? 0) +
+      '/24 个未来小时具备历史同期数据，其余时段暂按近期速率回退' +
+      ratio +
+      '。'
+    )
+  }
+  return '暂无历史同期数据，暂按近 1 小时与 6 小时速率估算，尚未计入早晚昼夜差异。满 24 小时后自动切入昼夜画像。'
+})
 const pin = computed(() => info.value?.minima[selectedSeries.value]?.i ?? -1)
 watch(points, () => {
   selectedSeries.value = -1
@@ -33,14 +61,13 @@ watch(points, () => {
         />{{ stale ? '快照过期' : info ? labels[info.state] : '采集中' }}</span
       >
       <div class="fc-meta">
-        <span v-if="forecast.hours < 2 && info" class="short">样本偏短</span>
+        <span v-if="info" :class="{ short: forecast.mode !== 'diurnal' }">{{ modeLabel }}</span>
         有效历史 {{ num(forecast.hours) }} 小时
         <button aria-label="预测口径" :aria-expanded="help" @click="help = !help" @keydown.esc="help = false">
           <CircleHelp :size="15" />
         </button>
         <div class="fc-help" :class="{ open: help }">
-          根据近 1 小时和 6 小时消耗估算，满 7 天后参考历史同期。只计算已知的恢复时间。周限耗尽时 5h
-          可用量为零。预警线取本次采样时设置的预测预警值。
+          {{ modeDetail }}只计算已知的恢复时间。周限耗尽时 5h 可用量为零。预警线取本次采样时设置的预测预警值。
         </div>
       </div>
     </header>

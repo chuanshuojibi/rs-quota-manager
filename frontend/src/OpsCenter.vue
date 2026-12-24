@@ -59,6 +59,7 @@ const settings: { k: Exclude<keyof Config, 'enabled'>; title: string; step: numb
   { k: 'burst', title: '10 分钟新增授权异常（个）', step: 1 },
   { k: 'coverage', title: '最低覆盖率（0.5～1）', step: 0.01 },
 ]
+const overlaid = computed(() => list.value.map((r) => overlay(index.value.get(r.id), r, time.value)))
 const metrics = computed(() => [
   {
     key: 'eligible',
@@ -71,7 +72,11 @@ const metrics = computed(() => [
   {
     key: 'ready',
     title: '当前可用',
-    value: s.value?.ready,
+    value: !s.value?.sources[1]
+      ? null
+      : overlaid.value.length
+        ? overlaid.value.filter((r) => matchesOps('ready', r, time.value)).length
+        : s.value?.ready,
     desc: '检测覆盖 ' + (s.value?.checked ?? 0) + ' 个',
     icon: Activity,
     tone: 'green',
@@ -79,15 +84,17 @@ const metrics = computed(() => [
   {
     key: 'week',
     title: '周限耗尽',
-    value: s.value?.exhausted,
-    desc: '5h 有效余额归零',
+    value: overlaid.value.length
+      ? overlaid.value.filter((r) => matchesOps('week', r, time.value)).length
+      : s.value?.exhausted,
+    desc: '周限剩余归零',
     icon: Gauge,
     tone: 'orange',
   },
   {
     key: 'issues',
     title: '异常待查',
-    value: list.value.filter((r) => matchesOps('issues', overlay(index.value.get(r.id), r, time.value), time.value)).length,
+    value: overlaid.value.filter((r) => matchesOps('issues', r, time.value)).length,
     desc: '含缺失及异常账号',
     icon: ShieldAlert,
     tone: 'purple',

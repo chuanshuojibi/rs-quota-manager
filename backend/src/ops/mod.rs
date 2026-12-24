@@ -179,7 +179,7 @@ async fn collect(
     s.snap.summary = alerts::summary(&rows, sources, at);
     let sum = &mut s.snap.summary;
     sum.recovered = recovered;
-    let mut points = store::samples(h, at, 7).await?;
+    let mut points = store::samples(h, at, 14).await?;
     points.retain(|p| p.at < at);
     points.push(Point {
         at,

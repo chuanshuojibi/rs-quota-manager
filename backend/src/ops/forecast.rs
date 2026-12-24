@@ -84,46 +84,119 @@ pub struct Forecast {
     #[serde(default)]
     pub threshold: Option<f64>,
     pub hours: f64,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default, rename = "coveredHours")]
+    pub covered_hours: usize,
+    #[serde(default, rename = "dayScale")]
+    pub day_scale: [f64; 2],
     pub rate: [f64; 2],
     pub points: Vec<Projection>,
     pub minimum: [f64; 2],
     pub risk: Option<i64>,
     pub low: Option<i64>,
 }
-fn rate(samples: &[Point], k: usize, lo: i64, hi: i64) -> Option<f64> {
+const LOOKBACK_DAYS: i64 = 14;
+const RECENCY_DECAY: f64 = 0.85;
+const MIN_SCALE_BASE: f64 = 0.05;
+const SCALE_DAMPING: f64 = 0.5;
+const SCALE_MIN: f64 = 0.5;
+const SCALE_MAX: f64 = 1.8;
+
+fn is_weekend(at: i64) -> bool {
+    // 1970-01-01 (day 0) was Thursday: (d + 3) % 7 maps Mon..Sun to 0..6.
+    (day(at) + 3).rem_euclid(7) >= 5
+}
+
+fn rate(samples: &[&Point], k: usize, lo: i64, hi: i64) -> Option<f64> {
+    let start = samples.partition_point(|p| p.at <= lo);
+    let end = samples.partition_point(|p| p.at <= hi);
     let mut sum = 0.;
     let mut duration = 0;
-    for p in samples
-        .iter()
-        .filter(|p| p.at > lo && p.at <= hi && p.coverage >= 0.9 && p.elapsed > 0)
-    {
-        sum += p.used[k];
-        duration += p.elapsed;
+    for p in &samples[start..end] {
+        if p.coverage >= 0.9 && p.elapsed > 0 {
+            sum += p.used[k];
+            duration += p.elapsed;
+        }
     }
     (duration >= H * 3 / 4).then(|| sum * H as f64 / duration as f64)
 }
-fn rates(samples: &[Point], at: i64, slot: i64, k: usize, history: f64) -> f64 {
+
+fn weighted_median(mut values: Vec<(f64, f64)>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = values.iter().map(|(_, w)| *w).sum::<f64>() * 0.5;
+    let mut acc = 0.;
+    for (v, w) in values {
+        acc += w;
+        if acc >= half {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn baseline(samples: &[&Point], k: usize, slot: i64) -> Option<f64> {
+    let weekend = is_weekend(slot);
+    let mut same_type = Vec::new();
+    let mut all_days = Vec::new();
+    for i in 1..=LOOKBACK_DAYS {
+        let lo = slot - i * DAY;
+        if let Some(v) = rate(samples, k, lo, lo + H) {
+            let w = RECENCY_DECAY.powi((i - 1) as i32);
+            if is_weekend(lo) == weekend {
+                same_type.push((v, w));
+            }
+            all_days.push((v, w));
+        }
+    }
+    if same_type.len() >= 2 {
+        weighted_median(same_type)
+    } else {
+        weighted_median(all_days)
+    }
+}
+
+fn recent_rate(samples: &[&Point], at: i64, k: usize) -> f64 {
     let mut sum = 0.;
     let mut total = 0.;
-    let mut add = |r: Option<f64>, w: f64| {
-        if let Some(x) = r {
-            sum += w * x;
-            total += w;
-        }
-    };
-    add(rate(samples, k, at - H, at), 0.5);
-    if history >= 6. {
-        add(rate(samples, k, at - 6 * H, at), 0.3);
-    }
-    if history >= 168. {
-        let same: Vec<_> = (1..=7)
-            .filter_map(|i| rate(samples, k, slot - i * DAY, slot - i * DAY + H))
-            .collect();
-        if !same.is_empty() {
-            add(Some(same.iter().sum::<f64>() / same.len() as f64), 0.2);
+    for (hours, weight) in [(1, 0.6), (6, 0.4)] {
+        if let Some(v) = rate(samples, k, at - hours * H, at) {
+            sum += weight * v;
+            total += weight;
         }
     }
-    if total > 0. { sum / total } else { 0. }
+    if total > 0. {
+        sum / total
+    } else {
+        rate(samples, k, at - DAY, at).unwrap_or(0.)
+    }
+}
+
+fn day_scale(samples: &[&Point], at: i64, k: usize) -> f64 {
+    let mut actual_sum = 0.;
+    let mut base_sum = 0.;
+    let mut matched = 0usize;
+    for i in 1..=3 {
+        let lo = at - i * H;
+        if let (Some(actual), Some(base)) = (rate(samples, k, lo, lo + H), baseline(samples, k, lo))
+        {
+            actual_sum += actual;
+            base_sum += base;
+            matched += 1;
+        }
+    }
+    if matched == 0 {
+        return 1.;
+    }
+    let avg_base = base_sum / matched as f64;
+    if avg_base < MIN_SCALE_BASE {
+        return 1.;
+    }
+    let ratio = (actual_sum / matched as f64) / avg_base;
+    (1. + SCALE_DAMPING * (ratio - 1.)).clamp(SCALE_MIN, SCALE_MAX)
 }
 // 两个窗口按同一批可用账号消耗，任一窗口用完后，将未满足的需求重新分配。
 fn spend(rows: &mut [Row], mut demand: [f64; 2]) -> [f64; 2] {
@@ -168,10 +241,12 @@ pub fn predict(rows: &[Row], samples: &[Point], cfg: &Settings) -> Forecast {
     let mut f = Forecast::default();
     let Some(last) = samples.last() else { return f };
     let at = last.at;
-    f.hours = samples
+    let mut ordered: Vec<&Point> = samples.iter().filter(|p| p.at <= at).collect();
+    ordered.sort_by_key(|p| p.at);
+    // Count total valid observed hours in lookback instead of requiring an unbroken streak.
+    f.hours = ordered
         .iter()
-        .rev()
-        .take_while(|p| p.elapsed > 0 && p.coverage >= 0.9)
+        .filter(|p| p.at >= at - LOOKBACK_DAYS * DAY && p.elapsed > 0 && p.coverage >= 0.9)
         .map(|p| p.elapsed)
         .sum::<i64>() as f64
         / H as f64;
@@ -183,12 +258,37 @@ pub fn predict(rows: &[Row], samples: &[Point], cfg: &Settings) -> Forecast {
         .filter(|r| r.reason.is_none() && !r.degraded())
         .cloned()
         .collect();
-    let mut hourly = Vec::new();
+    let recent: [f64; 2] = std::array::from_fn(|k| recent_rate(&ordered, at, k));
+    let scale: [f64; 2] = std::array::from_fn(|k| day_scale(&ordered, at, k));
+    let mut hourly = Vec::with_capacity(24);
+    let mut covered = [0usize; 2];
     for i in 0..24 {
-        hourly.push(std::array::from_fn::<_, 2, _>(|k| {
-            rates(samples, at, at + i * H, k, f.hours)
-        }))
+        let slot = at + i * H;
+        let pair = std::array::from_fn::<_, 2, _>(|k| {
+            let Some(base) = baseline(&ordered, k, slot) else {
+                return recent[k];
+            };
+            covered[k] += 1;
+            let diurnal = base * scale[k];
+            match i {
+                0 => 0.65 * recent[k] + 0.35 * diurnal,
+                1 => 0.35 * recent[k] + 0.65 * diurnal,
+                _ => diurnal,
+            }
+        });
+        hourly.push(pair);
     }
+    let covered_hours = covered[0].min(covered[1]);
+    f.covered_hours = covered_hours;
+    f.day_scale = scale;
+    f.mode = if covered_hours == 24 {
+        "diurnal"
+    } else if covered_hours > 0 {
+        "partial"
+    } else {
+        "recent"
+    }
+    .into();
     f.threshold = Some(cfg.forecast);
     f.rate = hourly[0];
     f.minimum = [f64::MAX; 2];

@@ -69,7 +69,17 @@ export type Report = {
   }
 }
 export type Trend = {
-  forecast: { threshold?: number|null; hours: number; points: Point[]; rate: number[]; minimum: number[]; risk: number | null }
+  forecast: {
+    threshold?: number | null
+    hours: number
+    mode?: string
+    coveredHours?: number
+    dayScale?: number[]
+    points: Point[]
+    rate: number[]
+    minimum: number[]
+    risk: number | null
+  }
   history: Point[]
 }
 export const num = (v?: number | null) => (v == null ? '未知' : v.toFixed(2))

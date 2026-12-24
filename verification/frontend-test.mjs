@@ -176,6 +176,13 @@ try {
   assert.equal(five(overlay(duplicateRow, opBase, stamp)), null)
   const disabledOp = { ...opBase, reason: 'disabled' }
   assert.equal(overlay(freshRow, disabledOp, stamp), disabledOp)
-  check('Fresh quota overlay updates 5h immediately and expired idle windows separate 待刷新 from 缺少数据')
+  assert.equal(matchesOps('ready', opBase, stamp), false)
+  assert.equal(matchesOps('ready', refreshedOp, stamp), true)
+  const exhaustedRow = { ...row, quota: { account_id: 'acct-1', observed_at_ms: stamp, windows: [
+    { key: 'codex:18000s', window_seconds: 18000, used_percent: 10, reset_at_ms: stamp + 18000000 },
+    { key: 'codex:604800s', window_seconds: 604800, used_percent: 100, reset_at_ms: stamp + 86400000 },
+  ] } }
+  assert.equal(matchesOps('week', overlay(exhaustedRow, opBase, stamp), stamp), true)
+  check('Fresh quota overlay updates 5h/ready/week immediately and expired idle windows separate 待刷新 from 缺少数据')
   console.log(JSON.stringify({ passed: passed.length, tests: passed, productionRequests: 0 }, null, 2))
 } finally { delete globalThis.window; await server.close() }
