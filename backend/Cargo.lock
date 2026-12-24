@@ -136,7 +136,7 @@ dependencies = [
 [[package]]
 name = "gateway-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/zyycn/codex-proxy-rs.git?rev=fb2604c09f5ee6ae9254a2859c9e0750c2d9f3e4#fb2604c09f5ee6ae9254a2859c9e0750c2d9f3e4"
+source = "git+https://github.com/zyycn/codex-proxy-rs.git?rev=dfbb8d7d192dab7c53811870cc5255c9f8e898c0#dfbb8d7d192dab7c53811870cc5255c9f8e898c0"
 dependencies = [
  "base64 0.23.1",
  "semver",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "quota-manager"
-version = "0.1.23"
+version = "0.1.24"
 dependencies = [
  "base64 0.22.1",
  "chrono",
