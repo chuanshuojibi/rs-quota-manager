@@ -1,6 +1,6 @@
 [package]
 name = "quota-manager"
-version = "0.1.25"
+version = "0.1.26"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 rustix = { version = "1.1.6", features = ["time"] }
-gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "dfbb8d7d192dab7c53811870cc5255c9f8e898c0", features = ["io"] }
+gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "cece9bd4a7a483980b267ecb9644d6f0a2dbffee", features = ["io"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 tokio = { version = "1.52.3", default-features = false, features = ["io-std", "macros", "rt", "sync", "time"] }
