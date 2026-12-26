@@ -1,0 +1,64 @@
+name: Build muse-monitor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'muse-monitor/**'
+      - '.github/workflows/muse-monitor-build.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: muse-monitor-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            muse-monitor/target
+          key: muse-monitor-linux-${{ hashFiles('muse-monitor/Cargo.lock') }}
+          restore-keys: muse-monitor-linux-
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-gnu
+      - name: Test and build release binary
+        run: |
+          cargo +1.99.1 test --locked --manifest-path muse-monitor/Cargo.toml
+          cargo +1.99.1 build --locked --release --manifest-path muse-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p out
+          cp muse-monitor/target/x86_64-unknown-linux-gnu/release/muse-monitor out/muse-monitor
+          strip out/muse-monitor
+          chmod +x out/muse-monitor
+          tar -C out -czf out/muse-monitor-x86_64-unknown-linux-gnu.tar.gz muse-monitor
+          (cd out && sha256sum muse-monitor-x86_64-unknown-linux-gnu.tar.gz > muse-monitor-x86_64-unknown-linux-gnu.tar.gz.sha256)
+          ls -lh out/
+      - name: Publish pre-release asset (does not override plugin latest)
+        run: |
+          TAG="muse-monitor-v0.1.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/muse-monitor-x86_64-unknown-linux-gnu.tar.gz out/muse-monitor-x86_64-unknown-linux-gnu.tar.gz.sha256 --clobber
+          else
+            gh release create "$TAG" out/muse-monitor-x86_64-unknown-linux-gnu.tar.gz out/muse-monitor-x86_64-unknown-linux-gnu.tar.gz.sha256 \
+              --title "muse-monitor v0.1.0 (Linux x86_64)" \
+              --notes "Standalone read-only monitor binary built from muse-monitor/. Does not replace rs-quota-manager latest plugin release." \
+              --prerelease --latest=false
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muse-monitor-x86_64-unknown-linux-gnu
+          path: out/*
+          if-no-files-found: error
