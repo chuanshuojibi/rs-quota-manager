@@ -23,19 +23,21 @@ const runtimeAccount = a => ({ account_id: a.account_id, provider_id: a.provider
   credential_revision: 1, upstream_user_id: null, upstream_account_id: null, plan_type: a.plan, authentication_kind: 'oauth', credential_state: 'ready', has_refresh_token: true, access_token_expires_at_ms: null, next_refresh_at_ms: null })
 let consumeMode = 'reset', child, buffered, pending, ready, sequence = 99, errors = '', activeMode = 'normal', incarnation, handleSequence = 0, runtimeReads = 0, cardQueries = 0, failSelectionWrite = false
 
+function encodeFrame({ context, handshake, params, result, error, ...header }, payload = Buffer.alloc(0)) {
+  const encode = value => value === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(value))
+  const contextBytes = encode(context)
+  const data = encode({ hello: handshake, call: params, result, error }[header.type])
+  if (contextBytes.length) header.context_bytes = contextBytes.length
+  if (data.length) header.data_bytes = data.length
+  const control = encode(header), prefix = Buffer.alloc(12)
+  prefix.writeUInt32BE(control.length)
+  prefix.writeBigUInt64BE(BigInt(contextBytes.length + data.length + payload.length), 4)
+  return Buffer.concat([prefix, control, contextBytes, data, payload])
+}
+
 function send(meta, payload = Buffer.alloc(0)) {
   if (!(payload instanceof Buffer)) payload = Buffer.from(JSON.stringify(payload))
-  const owner = meta.handshake ?? meta
-  const key = { hello: 'configuration', call: 'params', result: 'result' }[meta.type]
-  if (key) {
-    const segment = Buffer.from(JSON.stringify(owner[key]))
-    delete owner[key]
-    meta.data_bytes = segment.length
-    payload = Buffer.concat([segment, payload])
-  }
-  const json = Buffer.from(JSON.stringify(meta)), header = Buffer.alloc(12)
-  header.writeUInt32BE(json.length); header.writeBigUInt64BE(BigInt(payload.length), 4)
-  child.stdin.write(Buffer.concat([header, json, payload]))
+  child.stdin.write(encodeFrame(meta, payload))
 }
 function result(id, value = {}, payload = Buffer.alloc(0)) { send({ type: 'result', id, result: value }, payload) }
 function error(id, code = 'rejected') { send({ type: 'error', id, error: { code, message: 'mock rejection', send_state: 'not_sent' } }) }
@@ -161,10 +163,10 @@ function parse() {
     const m = buffered.readUInt32BE(), p = Number(buffered.readBigUInt64BE(4)), total = 12 + m + p
     if (buffered.length < total) return
     const meta = JSON.parse(buffered.subarray(12, 12 + m).toString())
-    const start = 12 + m + (meta.request_context_bytes ?? 0)
+    const start = 12 + m + (meta.context_bytes ?? 0)
     const end = start + (meta.data_bytes ?? 0)
     assert.ok(end <= total)
-    if (end > start) meta[meta.type === 'callback' ? 'params' : 'result'] = JSON.parse(buffered.subarray(start, end))
+    if (end > start) meta[meta.type === 'callback' ? 'params' : meta.type] = JSON.parse(buffered.subarray(start, end))
     const payload = buffered.subarray(end, total)
     buffered = buffered.subarray(total)
     if (meta.type === 'resume') {
@@ -184,7 +186,7 @@ function parse() {
       continue
     }
     if (meta.type === 'callback') callbacks.set(meta.id, meta.parent_id)
-    if (meta.type === 'ready') { assert.equal(meta.protocol_version, 7); ready.resolve() }
+    if (meta.type === 'ready') { assert.equal(meta.protocol_version, 9); ready.resolve() }
     else if (meta.type === 'callback') callback(meta, payload).catch(e => { ready.reject(e); for (const x of pending.values()) x.reject(e) })
     else if (meta.type === 'result' || meta.type === 'error') {
       const waiter = pending.get(meta.id)
@@ -198,7 +200,7 @@ async function start() {
   child.stdout.on('data', data => { buffered = Buffer.concat([buffered, data]); parse() })
   child.stderr.on('data', data => { errors += data }); child.on('error', e => ready.reject(e))
   child.on('exit', code => { if (code) { const e = new Error(`Plugin exited ${code}: ${errors}`); ready.reject(e); for (const w of pending.values()) w.reject(e) } })
-  send({ type: 'hello', handshake: { protocol_version: 7, artifact_sha256: 'a'.repeat(64), plugin_id: pluginId, instance_id: 'test_instance', generation: 1, incarnation, configuration: peer?{}:{monitorUrl:'https://monitor.invalid',monitorToken:'M'.repeat(32)}, contributes: {
+  send({ type: 'hello', handshake: { protocol_version: 9, artifact_sha256: 'a'.repeat(64), plugin_id: pluginId, instance_id: 'test_instance', generation: 1, incarnation, configuration: peer?{}:{monitorUrl:'https://monitor.invalid',monitorToken:'M'.repeat(32)}, contributes: {
     management: { id: pluginId+'.management', version: 2, stages: ['management'] }, maintenance: { id: pluginId+'.maintenance', version: 1, stages: ['maintenance'] },
   } } })
   await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`Handshake timeout: ${errors}`)), 10000).unref())])

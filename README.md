@@ -2,7 +2,7 @@
 
 独立 RS 网关插件，插件 ID 为 `personal.quota-manager`，源码版本见 `plugin.json`，公开版本以 Releases 为准
 
-公开 SDK 版本由 `backend/Cargo.toml` 固定，清单 v2，RPC v7，management v2，maintenance v1
+公开 SDK 版本由 `backend/Cargo.toml` 固定，清单 v2，RPC v9，management v2，maintenance v1，适用 CPR 3.70.0-rc.4、3.70.0 和 3.70.1 RC。
 
 ## 本地开发版运维中心
 
