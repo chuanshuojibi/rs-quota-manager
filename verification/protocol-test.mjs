@@ -81,6 +81,24 @@ async function callback(meta, payload) {
     return result(meta.id,{status:++sendCount===1?503:204,http_version:'HTTP/1.1',headers:[],trailers:[],stream:'stub'})
   }
   if(meta.method==='host.http.stream_close')return result(meta.id,{})
+  if (meta.method === 'host.services.call') {
+    assert.equal(data.operation, 'accounts.subscription')
+    assert.deepEqual(data.input, ['test', null])
+    return result(meta.id, { Ok: {
+      upstream: { id: 'sub_secret_should_not_leak', account_id: 'acct_secret_id' },
+      starts_at: '2026-12-01T08:00:00+08:00',
+      expires_at: '2027-01-01T08:00:00+08:00',
+      plan_type: 'team',
+      is_active: true,
+      is_delinquent: true,
+      delinquent_since: '2026-12-28T08:00:00+08:00',
+      grace_ends_at: '2027-01-05T08:00:00+08:00',
+      will_renew: false,
+      billing_period: 'monthly',
+      billing_currency: 'USD',
+      observed_at: '2027-01-01T04:00:00Z',
+    } })
+  }
   if (meta.method === 'host.http.dispatch') {
     const url = new URL(meta.params.uri, 'http://mock.invalid'), id = url.searchParams.get('accountId') || data.accountId
     if (url.pathname.startsWith('/api/admin/plugins/extensions')) {
@@ -96,6 +114,18 @@ async function callback(meta, payload) {
         url.pathname.endsWith('extensions')?{code:200,data:unavailable?[]:listing}:large&&linked.size?linked.get(url.pathname.split('/')[5]).summary:{version:1,total:1,items:[{id:'test',verdict:url.pathname.includes('modeltrace')?'degraded':undefined}]}
       handles.set(handle, Buffer.from(JSON.stringify(info)))
       return result(meta.id,{status:200,version:'HTTP/1.1',headers:[],body:{kind:'handle',handle},response:null,session:false})
+    }
+    if (url.pathname === '/api/admin/queues') {
+      assert.equal(meta.params.method, 'POST')
+      assert.ok(Array.isArray(data.accountIds) && data.accountIds.length >= 1 && data.accountIds.length <= 200)
+      const handle = 'queues_' + ++handleSequence
+      const accountsRes = data.accountIds.map((aid, idx) => ({
+        accountId: aid,
+        ordinary: { waiting: idx === 0 ? 2 : 0, inFlight: idx === 0 ? 3 : 1 },
+        reserved: { waiting: 0, inFlight: idx === 0 ? 1 : 0 },
+      }))
+      handles.set(handle, Buffer.from(JSON.stringify({ code: 200, data: { accounts: accountsRes, clientKeys: [] } })))
+      return result(meta.id, { status: 200, version: 'HTTP/1.1', headers: [], body: { kind: 'handle', handle }, response: null, session: false })
     }
     if (url.pathname === '/api/admin/accounts/personal-info') {
       assert.equal(meta.params.method,'GET')
@@ -234,8 +264,8 @@ try {
       linked.set(name,JSON.parse(execFileSync(process.execPath,[process.argv[1],path],{encoding:'utf8',env:{...process.env,OPS_PEER:name}})))
     }
   }
-  assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 20)
-  check('RPC v7 handshake and management registration')
+  assert.equal(registration.pages[0].entry, 'web/index.html'); assert.equal(registration.routes.length, 21)
+  check('RPC v9 handshake and management registration')
   assert.equal((await request('api/capacity', undefined, 'page=0')).status, 400)
   const summary = await request('api/capacity', undefined, 'page=1')
   assert.deepEqual(summary.value, { total: 12, more: false, rows: [
@@ -269,9 +299,24 @@ try {
   assert.equal((await request('api/ops/accounts')).value.items.find(r=>r.id==='test').cost.usd, 30)
   if(process.env.OPS_LINK)for(const item of linked.values())assert.ok('cpu' in item.summary.metrics && 'rss' in item.summary.metrics)
   assert.equal((await request('api/ops/expiry',{accountId:'disabled'})).status,400)
-  assert.deepEqual((await request('api/ops/expiry',{accountId:'test'})).value,{expires:1798761600000})
-  assert.equal((await request('api/ops/accounts')).value.items.find(r=>r.id==='test').expires,1798761600000)
-  check('Process metrics and on-demand subscription expiry without profile data')
+  const expRes = await request('api/ops/expiry',{accountId:'test'})
+  assert.equal(expRes.status,200)
+  assert.equal(expRes.value.expires,1798761600000)
+  assert.equal(expRes.value.subscription.graceEndsAt,Date.parse('2027-01-05T08:00:00+08:00'))
+  assert.equal(expRes.value.subscription.isDelinquent,true)
+  assert.equal(expRes.value.subscription.observedAt,Date.parse('2027-01-01T04:00:00Z'))
+  assert.equal(JSON.stringify(expRes.value).includes('sub_secret_should_not_leak'),false)
+  assert.equal(JSON.stringify(records.get('ops/ops/subscription-dates')).includes('sub_secret_should_not_leak'),false)
+  const accItem = (await request('api/ops/accounts')).value.items.find(r=>r.id==='test')
+  assert.equal(accItem.expires,1798761600000)
+  assert.equal(accItem.subscription.graceEndsAt,Date.parse('2027-01-05T08:00:00+08:00'))
+  const accDetail = (await request('api/ops/account',undefined,'id=test')).value.row
+  assert.equal(accDetail.subscription.graceEndsAt,Date.parse('2027-01-05T08:00:00+08:00'))
+  const queuesRes = await request('api/ops/queues')
+  assert.equal(queuesRes.status,200)
+  assert.equal(queuesRes.value.ordinaryWaiting,2)
+  assert.equal(queuesRes.value.reservedInFlight,1)
+  check('Process metrics, SDK subscription grace deadline without upstream leak, and live queues')
   const today=Math.floor((op.value.at+28800000)/86400000)
   const dailyKey=d=>'ops/ops/daily/'+d%180
   records.set(dailyKey(today-1),{version:1,schema_version:1,value:{day:today-1,samples:287,usage:[12.54,0],latest:{private:'not public'}}})

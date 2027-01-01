@@ -79,12 +79,11 @@ pub async fn summary(
         }
     }
 }
+pub(super) fn timestamp_str(s: Option<&str>) -> Option<i64> {
+    Some(chrono::DateTime::parse_from_rfc3339(s?).ok()?.timestamp_millis())
+}
 pub(super) fn timestamp(v: &Value) -> Option<i64> {
-    Some(
-        chrono::DateTime::parse_from_rfc3339(v.as_str()?)
-            .ok()?
-            .timestamp_millis(),
-    )
+    timestamp_str(v.as_str())
 }
 pub fn read(a: &Value, at: i64) -> Row {
     let q = &a["quota"];

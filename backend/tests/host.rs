@@ -9,14 +9,16 @@ fn host_versions() {
     assert_eq!(source.version.to_string(), env!("CARGO_PKG_VERSION"));
     for (version, accepted) in [
         ("3.69.0", false),
-        ("3.70.0-rc.3", false),
-        ("3.70.0-rc.4", true),
-        ("3.70.0", true),
-        ("3.70.1-rc.1", true),
-        ("3.70.1-rc.2", true),
-        ("3.70.1-rc.3", true),
+        ("3.70.0-rc.4", false),
+        ("3.70.0", false),
+        ("3.70.1-rc.4", false),
         ("3.70.1", false),
-        ("3.71.0", false),
+        ("3.71.0-rc.1", false),
+        ("3.71.0", true),
+        ("3.71.1-rc.1", false),
+        ("3.71.1", true),
+        ("3.72.0-rc.1", false),
+        ("3.72.0", false),
     ] {
         assert_eq!(
             source.engines.codex_proxy_rs.matches(&version.parse().unwrap()),

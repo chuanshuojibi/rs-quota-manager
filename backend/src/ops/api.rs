@@ -1,9 +1,57 @@
 //! 运维页面只读接口和单账号操作
 use super::*;
-use gateway_plugin_sdk::{call::management::ManagementRequest, client::TypedCall};
+use gateway_plugin_sdk::{
+    call::{
+        management::ManagementRequest,
+        services::accounts::{GetSubscription, ProviderSubscription},
+    },
+    client::TypedCall,
+};
 use std::sync::{Arc, Mutex};
 const EXPIRIES: &str = "ops/ops/subscription-dates";
 const PAGE_SIZE: usize = 100;
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(untagged)]
+enum StoredExpiry {
+    Legacy(i64),
+    Info(SubscriptionInfo),
+}
+
+impl StoredExpiry {
+    fn into_info(self) -> SubscriptionInfo {
+        match self {
+            StoredExpiry::Legacy(ts) => SubscriptionInfo {
+                expires_at: Some(ts),
+                ..Default::default()
+            },
+            StoredExpiry::Info(info) => info,
+        }
+    }
+}
+
+fn from_provider_subscription(sub: ProviderSubscription) -> SubscriptionInfo {
+    // Deliberately drop `sub.upstream` — it may contain account or subscription identifiers.
+    SubscriptionInfo {
+        expires_at: source::timestamp_str(sub.expires_at.as_deref()),
+        grace_ends_at: source::timestamp_str(sub.grace_ends_at.as_deref()),
+        is_active: sub.is_active,
+        is_delinquent: sub.is_delinquent,
+        delinquent_since: source::timestamp_str(sub.delinquent_since.as_deref()),
+        will_renew: sub.will_renew,
+        observed_at: source::timestamp_str(Some(sub.observed_at.as_str())),
+        plan_type: sub.plan_type,
+        billing_period: sub.billing_period,
+    }
+}
+
+fn apply_subscription(row: &mut Row, entry: StoredExpiry) {
+    let info = entry.into_info();
+    if let Some(expires_at) = info.expires_at {
+        row.expires = Some(expires_at);
+    }
+    row.subscription = Some(info);
+}
 
 // One SDK process serves one instance. Keep only one in-progress read, and
 // never consult the page cache for actions, detail requests or maintenance.
@@ -37,10 +85,10 @@ async fn page_rows(
         }
     }
     let mut rows = store::current(h, s).await?;
-    let (dates, _) = load::<BTreeMap<String, i64>>(h, EXPIRIES).await?;
+    let (dates, _) = load::<BTreeMap<String, StoredExpiry>>(h, EXPIRIES).await?;
     for row in &mut rows {
-        if let Some(at) = dates.get(&row.id) {
-            row.expires = Some(*at);
+        if let Some(entry) = dates.get(&row.id) {
+            apply_subscription(row, entry.clone());
         }
     }
     let rows = Arc::new(rows);
@@ -102,28 +150,30 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
         if now() - s.snap.at > 3 * STEP || !rows.iter().any(|r| r.id == id && r.reason.is_none()) {
             return Err(bad());
         }
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("accountId", id)
-            .finish();
-        let response = admin(
-            h,
-            "GET",
-            &format!("/api/admin/accounts/personal-info?{query}"),
-            None,
-        )
-        .await?;
-        let expires = source::timestamp(&response["subscription"]["expiresAt"])
-            .ok_or_else(|| fault("宿主未返回订阅到期日，保留原记录"))?;
-        let (mut dates, ver) = load::<BTreeMap<String, i64>>(h, EXPIRIES).await?;
+        let sub = h
+            .service::<GetSubscription>((id.to_string(), None))
+            .await
+            .map_err(|_| fault("订阅查询失败，请确认宿主版本支持订阅查询并重试"))?
+            .ok_or_else(|| fault("宿主未返回订阅信息，保留原记录"))?;
+        let info = from_provider_subscription(sub);
+        if info.expires_at.is_none()
+            && info.grace_ends_at.is_none()
+            && info.is_active.is_none()
+            && info.is_delinquent.is_none()
+            && info.plan_type.is_none()
+        {
+            return Err(fault("宿主未返回有效订阅字段，保留原记录"));
+        }
+        let (mut dates, ver) = load::<BTreeMap<String, StoredExpiry>>(h, EXPIRIES).await?;
         let ids: std::collections::BTreeSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
         dates.retain(|k, _| ids.contains(k.as_str()));
-        dates.insert(id.to_string(), expires);
+        dates.insert(id.to_string(), StoredExpiry::Info(info.clone()));
         if serde_json::to_vec(&dates).map_err(|_| bad())?.len() > 250000 {
-            return Err(fault("到期记录已达到存储上限"));
+            return Err(fault("订阅记录已达到存储上限"));
         }
         save(h, EXPIRIES, &dates, ver).await?;
         clear_pages();
-        return Ok(json!({"expires":expires}));
+        return Ok(json!({"expires":info.expires_at,"subscription":info}));
     }
     if path == "api/ops/action" && call.request.method == "POST" {
         let a: Action = serde_json::from_slice(&call.payload).map_err(|_| bad())?;
@@ -195,13 +245,78 @@ pub async fn request(call: &TypedCall<ManagementRequest>) -> Result<Value, Plugi
             };
             Ok(json!({"at":at,"items":items,"total":rows.len()}))
         }
+        "api/ops/queues" => {
+            let rows = store::current(h, &s).await?;
+            let ids: Vec<String> = rows
+                .into_iter()
+                .filter(|r| r.reason.is_none())
+                .map(|r| r.id)
+                .take(1000)
+                .collect();
+            let mut ordinary_waiting: u64 = 0;
+            let mut ordinary_in_flight: u64 = 0;
+            let mut reserved_waiting: u64 = 0;
+            let mut reserved_in_flight: u64 = 0;
+            let mut unknown_count: u64 = 0;
+            let mut active = Vec::new();
+            for chunk in ids.chunks(200) {
+                let data = admin(
+                    h,
+                    "POST",
+                    "/api/admin/queues",
+                    Some(json!({"accountIds": chunk})),
+                )
+                .await?;
+                let items = data["accounts"]
+                    .as_array()
+                    .ok_or_else(|| fault("实时队列响应缺少账号数据"))?;
+                for item in items {
+                    let ow = item["ordinary"]["waiting"].as_u64();
+                    let oi = item["ordinary"]["inFlight"].as_u64();
+                    let rw = item["reserved"]["waiting"].as_u64();
+                    let ri = item["reserved"]["inFlight"].as_u64();
+                    if [ow, oi, rw, ri].iter().any(Option::is_none) {
+                        unknown_count += 1;
+                    }
+                    ordinary_waiting += ow.unwrap_or(0);
+                    ordinary_in_flight += oi.unwrap_or(0);
+                    reserved_waiting += rw.unwrap_or(0);
+                    reserved_in_flight += ri.unwrap_or(0);
+                    if ow.unwrap_or(0) > 0
+                        || oi.unwrap_or(0) > 0
+                        || rw.unwrap_or(0) > 0
+                        || ri.unwrap_or(0) > 0
+                    {
+                        active.push(json!({
+                            "accountId": item["accountId"],
+                            "ordinary": {"waiting": ow, "inFlight": oi},
+                            "reserved": {"waiting": rw, "inFlight": ri},
+                        }));
+                    }
+                }
+            }
+            Ok(json!({
+                "at": now(),
+                "accountCount": ids.len(),
+                "ordinaryWaiting": ordinary_waiting,
+                "ordinaryInFlight": ordinary_in_flight,
+                "reservedWaiting": reserved_waiting,
+                "reservedInFlight": reserved_in_flight,
+                "unknownCount": unknown_count,
+                "active": active,
+            }))
+        }
         "api/ops/account" => {
             let id = params.get("id").ok_or_else(bad)?;
-            let row = store::current(h, &s)
+            let mut row = store::current(h, &s)
                 .await?
                 .into_iter()
                 .find(|r| &r.id == id)
                 .ok_or_else(bad)?;
+            let (dates, _) = load::<BTreeMap<String, StoredExpiry>>(h, EXPIRIES).await?;
+            if let Some(entry) = dates.get(&row.id) {
+                apply_subscription(&mut row, entry.clone());
+            }
             let mut events = vec![];
             for d in (day(now()) - 6..=day(now())).rev() {
                 events.extend(

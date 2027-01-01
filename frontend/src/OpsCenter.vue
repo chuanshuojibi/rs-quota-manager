@@ -33,7 +33,9 @@ import {
   cycles,
   type Ops,
   type Entry,
+  type QueueStatus,
   type Settings,
+  type SubscriptionInfo,
   type Config,
 } from './ops'
 import type { Row } from './types'
@@ -61,7 +63,10 @@ const day = ref(0),
   saving = ref(false),
   action = ref(''),
   running = ref(false),
-  feedback = ref('')
+  feedback = ref(''),
+  queues = ref<QueueStatus | null>(null),
+  queuesLoading = ref(false),
+  queuesError = ref('')
 const settings: { k: Exclude<keyof Config, 'enabled'>; title: string; step: number }[] = [
   { k: 'critical', title: '严重不足（个）', step: 0.1 },
   { k: 'low', title: '容量偏低（个）', step: 0.1 },
@@ -113,7 +118,7 @@ const metrics = computed(() => [
 const dueSoon = computed(() => {
   const soon = (at?: number | null) => at != null && at > time.value && at <= time.value + 86400000
   return (
-    list.value.filter((r) => soon(r.expires)).length +
+    list.value.filter((r) => soon(r.subscription?.graceEndsAt)).length +
     props.rows.reduce(
       (n, r) =>
         n +
@@ -244,14 +249,33 @@ async function run() {
     action.value = ''
   }
 }
+function applySubUpdate(payload: { id: string; expires: number | null; subscription: SubscriptionInfo }) {
+  list.value = list.value.map((r) =>
+    r.id === payload.id
+      ? { ...r, expires: payload.expires ?? r.expires, subscription: payload.subscription }
+      : r,
+  )
+}
+async function loadQueues() {
+  if (queuesLoading.value) return
+  queuesLoading.value = true
+  queuesError.value = ''
+  try {
+    queues.value = await get<QueueStatus>('queues')
+  } catch (e) {
+    queuesError.value = (e as Error).message || '实时队列查询失败'
+  } finally {
+    queuesLoading.value = false
+  }
+}
 async function readExpiry() {
   const id = selectedOps.value
   if (!id || running.value) return
   running.value = true
   try {
-    const { expires } = await post<{ expires: number }>('expiry', { accountId: id })
-    list.value = list.value.map((r) => (r.id === id ? { ...r, expires } : r))
-    feedback.value = '已更新订阅到期日'
+    const res = await post<{ expires: number | null; subscription: SubscriptionInfo }>('expiry', { accountId: id })
+    applySubUpdate({ id, expires: res.expires ?? null, subscription: res.subscription })
+    feedback.value = '已更新订阅状态与宽限截止时间'
   } catch (e) {
     feedback.value = (e as Error).message
   } finally {
@@ -314,8 +338,28 @@ const disabled = (k: string) =>
             </button>
           </div>
           <button class="op-row op-link" @click="tab = '到期日历'">
-            已知到期 · 未来 24 小时 {{ dueSoon }} 项 <ChevronRight :size="15" />
+            宽限截止与重置卡 · 未来 24 小时 {{ dueSoon }} 项 <ChevronRight :size="15" />
           </button>
+          <section class="op-panel" style="margin-bottom: 14px">
+            <div class="op-line">
+              <h3>实时排队与并发占用</h3>
+              <button class="op-link" :disabled="queuesLoading" @click="loadQueues">
+                <RefreshCw :size="14" :class="{ spin: queuesLoading }" />{{
+                  queues ? '刷新 · ' + clock(queues.at) : '查询队列'
+                }}
+              </button>
+            </div>
+            <p v-if="queuesError" class="op-risk"><small>{{ queuesError }}</small></p>
+            <p v-else-if="!queues"><small>按需调用 POST /api/admin/queues 读取有效账号的实时排队与租约占用。</small></p>
+            <p v-else>
+              普通池：等待 <b :class="{ 'op-risk': queues.ordinaryWaiting > 0 }">{{ queues.ordinaryWaiting }}</b> / 占用
+              <b>{{ queues.ordinaryInFlight }}</b>　·　预留池：等待
+              <b :class="{ 'op-risk': queues.reservedWaiting > 0 }">{{ queues.reservedWaiting }}</b> / 占用
+              <b>{{ queues.reservedInFlight }}</b>
+              <small v-if="queues.unknownCount" class="op-risk">　（{{ queues.unknownCount }} 个账号计数未知）</small>
+              <small>　（统计 {{ queues.accountCount }} 个账号）</small>
+            </p>
+          </section>
           <div class="op-grid">
             <section v-for="k in [0, 1]" :key="k" class="op-panel">
               <div class="op-line">
@@ -417,7 +461,9 @@ const disabled = (k: string) =>
           :rows="rows"
           :now="time"
           :name="name"
+          :disabled="stale || updating"
           @open="selectedOps = $event"
+          @updated="applySubUpdate"
         />
         <RecoveryCalendar
           v-if="tab === '恢复日历' && !past"
@@ -499,18 +545,37 @@ const disabled = (k: string) =>
         </p>
         <div class="op-row">
           <span
-            >订阅到期
-            {{
-              selected.expires
-                ? new Date(selected.expires + 28800000).toISOString().slice(0, 16).replace('T', ' ')
-                : '未知'
-            }}</span
-          >
+            >宽限截止
+            <b :class="{ 'op-risk': selected.subscription?.isDelinquent }">
+              {{ selected.subscription?.graceEndsAt ? clock(selected.subscription.graceEndsAt) : '暂无' }}
+            </b>
+            <template v-if="selected.subscription?.isDelinquent === true"> · <b class="op-risk">付款逾期</b></template>
+            <template v-else-if="selected.subscription?.isDelinquent === false"> · 付款正常</template>
+          </span>
           <button class="op-link" :disabled="!!selected.reason || stale || running || updating" @click="readExpiry">
-            查询到期日
+            查询订阅
           </button>
         </div>
-        <small>仅按需查询此账号的宿主详情，保存到期日期。续费后请重新查询。</small>
+        <small>
+          本期结束 {{ selected.subscription?.expiresAt ? clock(selected.subscription.expiresAt) : selected.expires ? clock(selected.expires) : '未知' }}
+          · 生效
+          {{
+            selected.subscription?.isActive === true
+              ? '是'
+              : selected.subscription?.isActive === false
+                ? '否'
+                : '未知'
+          }}
+          · 自动续费
+          {{
+            selected.subscription?.willRenew === true
+              ? '是'
+              : selected.subscription?.willRenew === false
+                ? '否'
+                : '未知'
+          }}
+          · 查询时间 {{ selected.subscription?.observedAt ? clock(selected.subscription.observedAt) : '未查询' }}
+        </small>
         <div v-for="k in [0, 1]" :key="k" class="op-row">
           <b>{{ k ? '周限' : '5h' }} 剩余 {{ percent(k ? selected.raw[1] : five(selected)) }}</b
           ><small>{{ clock(selected.reset[k]) }} · {{ until(selected.reset[k]) }}</small>

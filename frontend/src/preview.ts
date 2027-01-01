@@ -27,7 +27,7 @@ export function installPreview() {
         const h=3600000
         const items=rows.filter(r=>!isFree(r)).map((r,i)=>{
           const w=r.quota?.windows[0]
-          return {id:r.account.account_id,expires:stamp+(i+1)*h*16,reason:!r.account.enabled?'disabled':!w?'unsupported':null,status:'normal',groups:['默认分组'],observed:stamp-40000,
+          return {id:r.account.account_id,expires:stamp+(i+1)*h*16,subscription:i%3===0?{expiresAt:stamp+(i+1)*h*16,graceEndsAt:stamp+(i+1)*h*12,isActive:true,isDelinquent:i===0,willRenew:false,observedAt:stamp-h}:null,reason:!r.account.enabled?'disabled':!w?'unsupported':null,status:'normal',groups:['默认分组'],observed:stamp-40000,
           auth:null,quality:i===3?{verdict:'degraded',at:stamp-h,method:'指纹'}:i<30?{verdict:'no_match',at:stamp-h}:null,
           raw:[i===0?null:i===1?0:1-i%80/100,w?1-(w.used_percent??0)/100:null],reset:[stamp+(i+1)*420000,w?.reset_at_ms],cards:r.state.cards?.availableCount}
         })
@@ -56,7 +56,8 @@ export function installPreview() {
             return encode({forecast:{points:scenario==='cold'?[]:points,threshold:2,rate:[.92,.56],hours:scenario==='cold'?0.5:24,minimum:[0,1].map(k=>Math.min(...points.map(p=>p.balance[k])))},history:curve(stamp-24*h)})
           }
           case 'settings':return encode({configured:false,version:null,value:data.value||{enabled:false,low:3,critical:1,forecast:2,burst:3,coverage:.9}})
-          case 'expiry':return encode({expires:stamp+24*h})
+          case 'expiry':return encode({expires:stamp+24*h,subscription:{expiresAt:stamp+24*h,graceEndsAt:stamp+48*h,isActive:true,isDelinquent:true,willRenew:false,observedAt:stamp}})
+          case 'queues':return encode({at:stamp,accountCount:valid.length,ordinaryWaiting:2,ordinaryInFlight:7,reservedWaiting:0,reservedInFlight:1,unknownCount:0,active:[]})
           case 'events':return encode({items:[{id:items[3].id,at:stamp-h,label:'确认降智'}]})
           case 'action':return encode({ok:true})
         }

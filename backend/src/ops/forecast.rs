@@ -6,6 +6,28 @@ pub const STEP: i64 = 300_000;
 pub fn day(at: i64) -> i64 {
     (at + 8 * H) / DAY
 }
+#[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_ends_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_active: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_delinquent: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delinquent_since: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub will_renew: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_period: Option<String>,
+}
 #[derive(Default, Clone, Serialize, Deserialize, Debug)]
 pub struct Row {
     pub id: String,
@@ -21,6 +43,8 @@ pub struct Row {
     pub groups: Vec<String>,
     #[serde(default)]
     pub expires: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<SubscriptionInfo>,
     pub observed: Option<i64>,
     #[serde(default)]
     pub plan: String,

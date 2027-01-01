@@ -78,8 +78,34 @@ export type CostSummary = {
   }
   plans: PlanCostStats[]
 }
+export type SubscriptionInfo = {
+  expiresAt?: number | null
+  graceEndsAt?: number | null
+  isActive?: boolean | null
+  isDelinquent?: boolean | null
+  delinquentSince?: number | null
+  willRenew?: boolean | null
+  observedAt?: number | null
+  planType?: string | null
+  billingPeriod?: string | null
+}
+export type QueueStatus = {
+  at: number
+  accountCount: number
+  ordinaryWaiting: number
+  ordinaryInFlight: number
+  reservedWaiting: number
+  reservedInFlight: number
+  unknownCount: number
+  active: {
+    accountId: string
+    ordinary: { waiting: number | null; inFlight: number | null }
+    reserved: { waiting: number | null; inFlight: number | null }
+  }[]
+}
 export type AccountOps = {
   expires?: number|null
+  subscription?: SubscriptionInfo | null
   id: string
   reason: string | null
   status: string

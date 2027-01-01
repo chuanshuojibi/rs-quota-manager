@@ -34,6 +34,7 @@ pub fn registration() -> ManagementRegistration {
             route("GET", "api/ops/daily"),
             route("GET", "api/ops/events"),
             route("GET", "api/ops/forecast"),
+            route("GET", "api/ops/queues"),
             route("GET", "api/ops/settings"),
             route("POST", "api/ops/settings"),
             route("POST", "api/ops/action"),
