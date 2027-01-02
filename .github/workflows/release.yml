@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_BUILD_JOBS: '2'
+      RAYON_NUM_THREADS: '2'
+      UV_THREADPOOL_SIZE: '2'
+      UPSTREAM_VERSION: '3.71.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9.12.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-zigbuild
+            backend/target
+            .cache/cpr-target
+          key: release-linux-${{ hashFiles('backend/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: release-linux-
+      - name: Build and package
+        run: bash scripts/ci-release.sh
+      - name: Publish release
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber
+          else
+            gh release create "$tag" dist/*.tar.gz dist/*.tar.gz.sha256 \
+              --verify-tag \
+              --title "周限与重置卡 v$version · CPR $UPSTREAM_VERSION" \
+              --notes "Built against stable codex-proxy-rs $UPSTREAM_VERSION (pinned SDK in backend/Cargo.toml)." \
+              --latest
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quota-manager-linux-x86_64
+          path: dist/*
+          if-no-files-found: error
