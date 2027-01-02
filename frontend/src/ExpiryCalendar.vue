@@ -17,6 +17,7 @@ const emit = defineEmits<{
 const from = computed(() => beijingDay(props.now))
 const selected = ref<number>()
 const mode = ref('全部')
+const subField = ref<'grace' | 'expires'>('grace')
 const querying = ref(false)
 const progress = ref({ done: 0, total: 0, failed: 0 })
 const queryNote = ref('')
@@ -33,6 +34,7 @@ const data = computed(() => {
     { id: string; at: number; kind: string; observedAt?: number | null; delinquent?: boolean | null }[]
   >()
   let missingGrace = 0,
+    missingSubDate = 0,
     uncheckedSub = 0,
     delinquent = 0,
     pastGrace = 0,
@@ -40,6 +42,7 @@ const data = computed(() => {
     soon = 0,
     cards = 0,
     subs = 0,
+    periodEnds = 0,
     unchecked = 0
   function add(
     id: string,
@@ -51,6 +54,7 @@ const data = computed(() => {
     if (at <= props.now || d >= from.value + 30 || (mode.value !== '全部' && mode.value !== kind)) return
     if (at <= props.now + DAY) soon++
     if (kind === '宽限截止') subs++
+    else if (kind === '本期结束') periodEnds++
     else cards++
     const items = days.get(d) ?? []
     items.push({ id, at, kind, ...extra })
@@ -63,18 +67,28 @@ const data = computed(() => {
       if (!a.reason) uncheckedSub++
       continue
     }
-    if (!sub.graceEndsAt) {
-      if (!a.reason) missingGrace++
-      continue
+    if (!sub.graceEndsAt && !a.reason) missingGrace++
+    if (sub.graceEndsAt) {
+      if (sub.graceEndsAt <= props.now) {
+        pastGrace++
+        continue
+      }
+      add(a.id, sub.graceEndsAt, '宽限截止', {
+        observedAt: sub.observedAt,
+        delinquent: sub.isDelinquent,
+      })
+    } else if (subField.value === 'expires') {
+      const endAt = sub.expiresAt ?? a.expires ?? null
+      if (!endAt) {
+        if (!a.reason) missingSubDate++
+        continue
+      }
+      if (endAt <= props.now) continue
+      add(a.id, endAt, '本期结束', {
+        observedAt: sub.observedAt,
+        delinquent: sub.isDelinquent,
+      })
     }
-    if (sub.graceEndsAt <= props.now) {
-      pastGrace++
-      continue
-    }
-    add(a.id, sub.graceEndsAt, '宽限截止', {
-      observedAt: sub.observedAt,
-      delinquent: sub.isDelinquent,
-    })
   }
   for (const row of props.rows) {
     const inventory = row.state.cards
@@ -91,7 +105,7 @@ const data = computed(() => {
     }
   }
   for (const items of days.values()) items.sort((a, b) => a.at - b.at)
-  return { days, soon, missingGrace, uncheckedSub, delinquent, pastGrace, unknown, unchecked, cards, subs }
+  return { days, soon, missingGrace, missingSubDate, uncheckedSub, delinquent, pastGrace, unknown, unchecked, cards, subs, periodEnds }
 })
 const eligibleIds = computed(() => props.list.filter((a) => !a.reason).map((a) => a.id))
 async function queryAll(onlyMissing: boolean) {
@@ -123,7 +137,8 @@ async function queryAll(onlyMissing: boolean) {
     ? `已停止（${progress.value.done}/${progress.value.total}，失败 ${progress.value.failed}）`
     : `查询完成（成功 ${progress.value.done - progress.value.failed}，失败 ${progress.value.failed}）`
 }
-watch([mode, from], () => {
+watch([mode, subField, from], () => {
+  if (subField.value === 'grace' && mode.value === '本期结束') mode.value = '全部'
   selected.value = undefined
 })
 const chosen = computed(() => selected.value ?? Math.min(...data.value.days.keys(), from.value + 30))
@@ -138,7 +153,7 @@ const grid = computed(() => {
       d,
       inside: d >= from.value && d < from.value + 30,
       label: date.getUTCDate() === 1 ? date.getUTCMonth() + 1 + '/1' : date.getUTCDate(),
-      subs: items.filter((x) => x.kind === '宽限截止').length,
+      subs: items.filter((x) => x.kind === '宽限截止' || x.kind === '本期结束').length,
       cards: items.filter((x) => x.kind === '重置卡').length,
     }
   })
@@ -161,17 +176,23 @@ const dateLabel = (d: number) => clock(d * DAY).slice(0, 5)
         <button v-else class="op-link op-risk" @click="stopQuery">
           停止（{{ progress.done }}/{{ progress.total }}）
         </button>
+        <select v-model="subField" aria-label="订阅日期口径">
+          <option value="grace">仅宽限截止（graceEndsAt）</option>
+          <option value="expires">含本期结束（expiresAt）</option>
+        </select>
         <select v-model="mode" aria-label="到期类型">
           <option>全部</option>
           <option>宽限截止</option>
+          <option v-if="subField === 'expires'">本期结束</option>
           <option>重置卡</option>
         </select>
       </div>
     </div>
     <p v-if="queryNote"><small>{{ queryNote }}</small></p>
     <p>
-      <b v-if="mode !== '重置卡'" class="sub-count">宽限截止 {{ data.subs }} 个　</b
-      ><b v-if="mode !== '宽限截止'" class="card-count">重置卡 {{ data.cards }} 张　</b
+      <b v-if="mode === '全部' || mode === '宽限截止'" class="sub-count">宽限截止 {{ data.subs }} 个　</b
+      ><b v-if="subField === 'expires' && (mode === '全部' || mode === '本期结束')" class="period-count">本期结束 {{ data.periodEnds }} 个　</b
+      ><b v-if="mode === '全部' || mode === '重置卡'" class="card-count">重置卡 {{ data.cards }} 张　</b
       ><span :class="{ 'op-risk': data.soon }">24 小时内 {{ data.soon }} 项</span>
       <span v-if="data.delinquent" class="op-risk">　逾期 {{ data.delinquent }} 个</span>
       <span v-if="data.pastGrace" class="op-risk">　已过宽限期 {{ data.pastGrace }} 个</span>
@@ -198,7 +219,7 @@ const dateLabel = (d: number) => clock(d * DAY).slice(0, 5)
         <h3>{{ dateLabel(current) }} · 到期明细</h3>
         <p v-if="!data.days.has(current)">当天暂无已知到期项</p>
         <button v-for="(e, i) in data.days.get(current)" :key="i" class="op-row" @click="$emit('open', e.id)">
-          <span :class="e.kind === '宽限截止' ? 'sub-count' : 'card-count'">
+          <span :class="e.kind === '宽限截止' ? 'sub-count' : e.kind === '本期结束' ? 'period-count' : 'card-count'">
             {{ clock(e.at).slice(-5) }}　{{ e.kind }}
             <b v-if="e.delinquent" class="op-risk"> · 逾期</b>
           </span>
@@ -207,9 +228,14 @@ const dateLabel = (d: number) => clock(d * DAY).slice(0, 5)
         </button>
       </div>
     </div>
-    <small
-      >北京时间 · 订阅仅按宽限截止时间（graceEndsAt）展示，不使用本期结束时间（expiresAt）。未查询订阅
+    <small v-if="subField === 'grace'"
+      >北京时间 · 当前口径仅按宽限截止时间（graceEndsAt）展示，可切换至「含本期结束（expiresAt）」查看正常账号到期日。未查询订阅
       {{ data.uncheckedSub }} 个、已查询但无宽限截止时间 {{ data.missingGrace }} 个；缺少到期日的重置卡
+      {{ data.unknown }} 张，另有 {{ data.unchecked }} 个账号未获取库存。</small
+    >
+    <small v-else
+      >北京时间 · 优先显示宽限截止时间（graceEndsAt），无宽限期时回退显示本期结束时间（expiresAt）。未查询订阅
+      {{ data.uncheckedSub }} 个、已查询但无宽限截止 {{ data.missingGrace }} 个、无任何订阅日期 {{ data.missingSubDate }} 个；缺少到期日的重置卡
       {{ data.unknown }} 张，另有 {{ data.unchecked }} 个账号未获取库存。</small
     >
   </section>
@@ -273,6 +299,9 @@ const dateLabel = (d: number) => clock(d * DAY).slice(0, 5)
 }
 .expiry .sub-count {
   color: var(--z-color-blue-on-container);
+}
+.expiry .period-count {
+  color: var(--z-color-warning-text, #b45309);
 }
 .expiry .card-count {
   color: var(--green);
